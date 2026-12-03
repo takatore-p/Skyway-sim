@@ -44,8 +44,8 @@ export const slotTiersUpTo = (max: number) => {
   return out.filter((n) => n <= max);
 };
 /** 空港規模(後背地人口)別の単価(概算・調整前提)。1枠=1日1回の発着 */
+/** 混雑空港ほど急に高くなる: 1枠1日 = 150 + 450*(人口/1000万)^0.8 ドル。変更手数料 = その100日分 */
 export function slotPricing(airportPop: number) {
-  if (airportPop >= 10_000_000) return { usdPerSlotDay: 600, changeFeeUsd: 50_000 };
-  if (airportPop >= 2_000_000) return { usdPerSlotDay: 400, changeFeeUsd: 20_000 };
-  return { usdPerSlotDay: 250, changeFeeUsd: 5_000 };
+  const usdPerSlotDay = Math.round(150 + 450 * (airportPop / 10_000_000) ** 0.8);
+  return { usdPerSlotDay, changeFeeUsd: usdPerSlotDay * 100 };
 }

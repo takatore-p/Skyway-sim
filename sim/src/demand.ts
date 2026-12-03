@@ -8,6 +8,7 @@ export const ASSUMED = {
   premiumShare: 0.08,         // 基準運賃時の需要に占めるJ客の比率
   premiumFareMult: 3.0,       // J基準運賃 = Y基準運賃 × この倍率
   elasticity: { Y: -1.2, J: -0.6 },
+  capturableShare: 0.4,       // 市場全体のうち自社が取り得る比率(既存会社は描かない代わり)
 };
 
 const L1 = coef.layer1, L3 = coef.layer3;
@@ -67,7 +68,7 @@ export interface ClassDemand { Y: number; J: number }
 export function airportPairDemand(o: string, d: string, fares: ClassDemand, freq: (o: string, d: string) => number): ClassDemand {
   const ao = airports.get(o), ad = airports.get(d);
   if (!ao || !ad) throw new Error(`未知の空港 ${o} ${d}`);
-  const base = regionAirDemandOneWay(ao.region, ad.region) * airportPairShare(ao, ad, freq);
+  const base = regionAirDemandOneWay(ao.region, ad.region) * airportPairShare(ao, ad, freq) * ASSUMED.capturableShare;
   const ref = referenceFare(greatCircleKm(ao, ad));
   return {
     Y: base * (1 - ASSUMED.premiumShare) * fareMultiplier(fares.Y, ref, ASSUMED.elasticity.Y),

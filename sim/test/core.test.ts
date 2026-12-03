@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { AIRCRAFT, seatsOf } from "../src/aircraft";
 import { airportPairDemand, referenceFare } from "../src/demand";
 import { isSlotTier, payloadLimitKg, slotPricing, totalCost } from "../src/economics";
-import { MIN_PER_DAY, Simulation } from "../src/sim";
+import { MIN_PER_DAY, Simulation, reputationTarget } from "../src/sim";
 import { airports, greatCircleKm } from "../src/world";
 
 const narrow = { sections: [{ cls: "J" as const, rows: 2, pitchIn: 38 }, { cls: "Y" as const, rows: 27, pitchIn: 30 }] };
@@ -79,5 +79,21 @@ describe("発着枠", () => {
   it("保有枠には使っていなくても日割り固定費がかかる", () => {
     const s = make(); s.setSlots("HND", 50); s.advanceTo(1);
     expect(s.fixedCostLog[0].slots).toBe(50 * slotPricing(airports.get("HND")!.pop).usdPerSlotDay);
+  });
+});
+
+describe("釣り合いの仕組み", () => {
+  it("混雑空港ほど枠が高い", () => expect(slotPricing(30e6).usdPerSlotDay).toBeGreaterThan(slotPricing(1e6).usdPerSlotDay * 3));
+  it("高すぎる運賃と狭いピッチは評判を下げ、広いピッチは上げる", () => {
+    expect(reputationTarget(2.0, 30)).toBeLessThan(1);
+    expect(reputationTarget(1.0, 28)).toBeLessThan(1);
+    expect(reputationTarget(1.0, 33)).toBeGreaterThan(1);
+  });
+  it("高運賃を続けると評判と旅客が徐々に減る", () => {
+    const s = new Simulation(1e8);
+    s.addPlane("P1", "A20N", narrow, "HND"); s.setSlots("HND", 10); s.setSlots("CTS", 10);
+    s.addRoute({ id: "R", o: "HND", d: "CTS", planeId: "P1", roundTrips: 3, firstDepMin: 0, fares: { Y: referenceFare(km("HND", "CTS")) * 2.5 } });
+    s.advanceTo(60 * MIN_PER_DAY);
+    expect(s.reputation.get("R")!).toBeLessThan(0.6);
   });
 });
