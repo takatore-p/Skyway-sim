@@ -6,6 +6,7 @@ D, W = sys.argv[1], sys.argv[2]
 w = json.load(open(f"{W}/world.json")); co = json.load(open(f"{W}/coef.json"))["layer1"]
 R = pd.DataFrame(w["regions"]).set_index("id"); apt_reg = {a["iata"]: a["region"] for a in w["airports"]}
 apt_cc = {a["iata"]: a["country"] for a in w["airports"]}
+LP = R.groupby("landmass")["pop"].sum()
 def hav(la1, lo1, la2, lo2):
     la1, lo1, la2, lo2 = map(np.radians, (la1, lo1, la2, lo2))
     return 6371 * 2 * np.arcsin(np.sqrt(np.sin((la2 - la1) / 2) ** 2 + np.cos(la1) * np.cos(la2) * np.sin((lo2 - lo1) / 2) ** 2))
@@ -17,6 +18,9 @@ def latent(A, f):
            + co["logKm"] * lk + co["logKmMinus7Sq"] * (lk - 7) ** 2 + co["shortPenalty600"] * np.maximum(0, np.log(600) - lk)
            + co["waterShort1500"] * water * np.maximum(0, np.log(1500) - lk) + co["hotelDensitySum"] * (A.hotelDensity.values + f.hotelDensity)
            + co["isolationSum"] * (A.isolation.values + f.isolation) + co["ringSum"] * (A.ringLog.values + f.ringLog))
+    if "islandSmall" in co:
+        isl = lambda lm: np.maximum(0, np.log(1e6) - np.log(np.asarray(pd.Series(lm).map(LP), float)))
+        eta = eta + co["islandSmall"] * water * (isl(A.landmass.values) + isl([f.landmass]))
     return np.exp(eta), lk
 # 実績(国ペア, 両方向/日)
 z = zipfile.ZipFile(f"{D}/t100i_market_2024.zip"); t = pd.read_csv(z.open([n for n in z.namelist() if n.startswith("T_")][0]), keep_default_na=False, na_values=[""])

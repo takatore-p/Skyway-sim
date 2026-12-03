@@ -33,6 +33,11 @@ export function borderFactor(a: Region, b: Region, km: number): number {
   return Math.exp(BORDER.const + BORDER.logKmMinus8 * (lk(km) - 8) + eu + (g[a.country] ?? 0) + (g[b.country] ?? 0)) * mult;
 }
 
+const landmassPop = new Map<number, number>();
+for (const r of regions.values()) landmassPop.set(r.landmass, (landmassPop.get(r.landmass) ?? 0) + r.pop);
+/** 小島の度合い: 陸塊の人口が100万未満なら log(100万/陸塊人口)。陸路の代替が無く、住民も観光客も飛行機に頼る */
+export const smallIsland = (r: Region) => Math.max(0, Math.log(1e6) - Math.log(landmassPop.get(r.landmass) ?? r.pop));
+
 /** 層1: 地域ペアの潜在需要(人/日, 往復両方向の合計)。基準運賃・鉄道なしの値 */
 export function latentRegionDemand(a: Region, b: Region): number {
   const km = greatCircleKm(a, b), l = lk(km);
@@ -42,7 +47,8 @@ export function latentRegionDemand(a: Region, b: Region): number {
     + L1.logKm * l + L1.logKmMinus7Sq * (l - 7) ** 2 + L1.shortPenalty600 * Math.max(0, Math.log(600) - l)
     + L1.waterShort1500 * water * Math.max(0, Math.log(1500) - l)
     + L1.hotelDensitySum * (a.hotelDensity + b.hotelDensity) + L1.isolationSum * (a.isolation + b.isolation)
-    + L1.ringSum * (a.ringLog + b.ringLog);
+    + L1.ringSum * (a.ringLog + b.ringLog)
+    + L1.islandSmall * water * (smallIsland(a) + smallIsland(b));
   const mult = (r: Region) => (overrides.regionDemandMultiplier as Record<string, { mult: number }>)[r.id]?.mult ?? 1;
   return Math.exp(eta) * mult(a) * mult(b) * borderFactor(a, b, km) * domesticFactor(a, b);
 }

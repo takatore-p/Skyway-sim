@@ -1,4 +1,5 @@
-"""層1の再推定(ゲームの地域単位)。米国DB1B(O&D)に加え、他国の国内区間実績(Eurostat・ANAC)を国固定効果つきで同時に使う。
+"""層1の再推定(ゲームの地域単位)。米国DB1B(O&D)に加え、他国の国内区間実績(Eurostat・ANAC・国交省)を国固定効果つきで同時に使う。
+ 小島項: 海越えペアで、陸塊の人口(=その陸塊上の地域人口の和)が100万未満なら max(0, log(1e6)-log(陸塊人口)) を両端で合計。
  陸路所要時間(OSRM)・首都級ダミーも試したがCV改善なし(比較表示のみ)。鉄道は既存の航空シェアを offset として入れる。
  出力: layer1_coef.json, domestic_coef.json(国内線の国係数 = exp(国FE)/k_US, ペア数で縮小)"""
 import json, sys, zipfile, csv, numpy as np, pandas as pd
@@ -28,6 +29,7 @@ t = t[t.CLASS.isin(["F", "L"])]; t100 = agg((a, b, p / 366) for a, b, p in t.gro
 e = pd.read_csv(f"{D}/eurostat_pairs.csv", keep_default_na=False); e = e[e.cc1 == e.cc2]; FIX = {"EL": "GR", "UK": "GB"}
 for c, g in e.groupby("cc1"): obs[FIX.get(c, c)] = agg((icao2iata.get(r.icao1), icao2iata.get(r.icao2), r.pax / 365) for r in g.itertuples())
 b = pd.read_csv(f"{D}/anac_pairs.csv"); b = b[b.nature.str.startswith("DOM")]; obs["BR"] = agg((r.a, r.b, r.pax / 365) for r in b.itertuples())
+m = pd.read_csv(f"{D}/mlit_pairs.csv"); obs["JP"] = agg((r.a, r.b, r.pax / 366) for r in m.itertuples())  # 国交省 空港間旅客流動表 2024
 rows = []
 for c, o in obs.items():
     if c == "US": regs = sorted(R.index[R.country == "US"])
@@ -59,8 +61,10 @@ def ppml(X, y, off):
         b = 0.5 * b + 0.5 * bn if _ > 50 else bn
     return b
 fold = np.random.default_rng(0).integers(0, 5, len(y)); us = (df.c == "US").values
+LP = R.groupby("landmass")["pop"].sum(); isl = lambda X: np.maximum(0, np.log(1e6) - np.log(X.landmass.map(LP).values))
+island = water * (isl(A) + isl(B))
 big = R.groupby("country")["pop"].idxmax(); prim = np.array([float(big[R.loc[a, "country"]] in (a, bb)) for a, bb in zip(df.a, df.b)])
-specs = {"+首都級(国内最大地域)": np.c_[base, prim, prim * P[:, 0]], "+首都級+陸路": np.c_[base, prim, prim * P[:, 0], groundPen], "従来(距離のみ)": base, "+陸路時間": np.c_[base, groundPen], "陸路時間で短距離項を置換": np.c_[np.delete(base, [6, 7], 1), groundPen]}
+specs = {"+小島": np.c_[base, island], "+小島(短距離項なし)": np.c_[base, island * np.maximum(0, np.log(1500) - lk)], "+首都級(国内最大地域)": np.c_[base, prim, prim * P[:, 0]], "+首都級+陸路": np.c_[base, prim, prim * P[:, 0], groundPen], "従来(距離のみ)": base, "+陸路時間": np.c_[base, groundPen], "陸路時間で短距離項を置換": np.c_[np.delete(base, [6, 7], 1), groundPen]}
 best = None
 for name, Xb in specs.items():
     X = np.c_[Xb, FE]; pred = np.empty(len(y))
@@ -69,15 +73,14 @@ for name, Xb in specs.items():
     for lab, m in (("米国 実績≥10", us & (y >= 10)), ("米国 実績≥100", us & (y >= 100)), ("他国 実績≥10", ~us & (y >= 10))):
         r = np.exp(abs(np.log(pred[m] / y[m]))); out.append(f"{lab}({m.sum()}): ×{np.median(r):.2f} 90%×{np.percentile(r, 90):.2f}")
     print(" | ".join(out))
-    if name == "従来(距離のみ)": best = (Xb, ppml(X, y, off), pred)
+    if name == "+小島": best = (Xb, ppml(X, y, off), pred)
 Xb, bf, pred = best; nb = Xb.shape[1]
-coef = dict(zip(names, [round(float(v), 4) for v in bf[:nb]]))
+coef = dict(zip(names + ["islandSmall"], [round(float(v), 4) for v in bf[:nb]]))
 print("係数", coef)
 mu = np.exp(off + Xb @ bf[:nb]); kUS = t100 and sum(df.seg[us]) / mu[us].sum(); print(f"k_US(T-100区間/モデル) = {kUS:.2f}")
 fac = {}
 for c, f in zip(cs, bf[nb:]):
     n = int(((df.c == c) & (df.y >= 30)).sum()); v = float(np.exp((f - np.log(kUS)) * n / (n + N0))); fac[c] = round(v, 3)
-fac["JP"] = 1.27  # 日本は区間データ未取得: 国交省の概数6路線(sim/src/cli.ts の参照値)の合計 ÷ 本モデルの予測合計
 print("国内係数", fac)
 json.dump(coef, open(f"{D}/layer1_coef.json", "w"), indent=1)
 json.dump({"note": "国内線の国別補正(米国=1)。Eurostat国内・ANAC国内の区間実績の国固定効果を米国の区間/O&D比(k_US)で割り、ペア数で1へ縮小", "country": fac},

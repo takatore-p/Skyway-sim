@@ -7,8 +7,8 @@ import { totalCost } from "./economics";
 const fmt = (x: number) => Math.round(x).toLocaleString("en-US");
 const reg = (a: string) => airports.get(a)!.region;
 
-console.log("== 地域ペア需要(片方向・人/日) 参考実績は国交省統計の概数 ==");
-const refs: [string, string, number][] = [["HND", "CTS", 12300], ["HND", "FUK", 11600], ["HND", "OKA", 8200], ["HND", "ITM", 6800], ["ITM", "CTS", 3700], ["HND", "HIJ", 2300]];
+console.log("== 地域ペア需要(片方向・人/日) 参考実績は国交省 空港間旅客流動表2024(地域内の全空港合計, 区間ベース) ==");
+const refs: [string, string, number][] = [["HND", "CTS", 17685], ["HND", "FUK", 28269], ["HND", "OKA", 10218], ["HND", "ITM", 16289], ["ITM", "CTS", 4710], ["HND", "HIJ", 6143]];
 for (const [o, d, actual] of refs) {
   const r1 = reg(o), r2 = reg(d);
   console.log(`${o}-${d} 地域${r1}-${r2}: 潜在${fmt(latentRegionDemand(regions.get(r1)!, regions.get(r2)!) / 2)} ×航空シェア${airShare(r1, r2).toFixed(2)} = ${fmt(regionAirDemandOneWay(r1, r2))} (実績≈${fmt(actual)})`);
