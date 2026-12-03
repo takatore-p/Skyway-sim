@@ -6,7 +6,7 @@ export interface Region {
   id: string; name: string; country: string; lat: number; lon: number; landmass: number; pop: number;
   income: number; hotelDensity: number; hotelsImputed: boolean; isolation: number; ringLog: number;
 }
-export interface Airport { iata: string; name: string; country: string; type: string; lat: number; lon: number; pop: number; region: string }
+export interface Airport { iata: string; name: string; country: string; type: string; lat: number; lon: number; pop: number; access: number; region: string }
 
 export const regions = new Map<string, Region>((worldJson.regions as Region[]).map((r) => [r.id, r]));
 export const airports = new Map<string, Airport>((worldJson.airports as Airport[]).map((a) => [a.iata, a]));

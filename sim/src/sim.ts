@@ -1,5 +1,5 @@
 import { AIRCRAFT, AircraftType, CabinConfig, Seats, blockHours, seatsOf } from "./aircraft";
-import { ClassDemand, airportPairDemand, referenceFareFor } from "./demand";
+import { ClassDemand, connectionFreq, pairDemand, referenceFareFor } from "./demand";
 import { FlightCost, PRICES, flightCost, isSlotTier, payloadLimitKg, slotPricing, totalCost } from "./economics";
 import { airports, greatCircleKm, pairKey } from "./world";
 
@@ -12,10 +12,19 @@ export const REPUTATION = {
   fareTolerance: 1.2,      // 基準運賃の1.2倍までは評判に影響しない
   farePenalty: 0.6,        // それを超えた比率1.0あたりの低下
   pitchPerInch: 0.03,      // Y席ピッチ30インチ基準、1インチあたり
+  cheapThreshold: 0.8,     // 基準運賃の0.8倍未満の安売りを続けると
+  cheapPenalty: 0.8,       // 比率0.1下回るごとに0.08低下(安物ブランド化)
+};
+/** 見えない既存会社の対抗値下げ */
+export const MARKET_RESPONSE = {
+  match: 0.6,              // 自社の値下げ幅の6割まで市場運賃が追随
+  floor: 0.7,              // 市場運賃は基準の0.7倍より下がらない
+  dailyStep: 0.03,         // 目標へ1日3%ずつ動く(値上げすれば戻る)
 };
 /** 路線の評判の目標値 */
 export function reputationTarget(fareRatioY: number, pitchY: number) {
-  const t = 1 + REPUTATION.pitchPerInch * (pitchY - 30) - REPUTATION.farePenalty * Math.max(0, fareRatioY - REPUTATION.fareTolerance);
+  const t = 1 + REPUTATION.pitchPerInch * (pitchY - 30) - REPUTATION.farePenalty * Math.max(0, fareRatioY - REPUTATION.fareTolerance)
+    - REPUTATION.cheapPenalty * Math.max(0, REPUTATION.cheapThreshold - fareRatioY);
   return Math.min(REPUTATION.max, Math.max(REPUTATION.min, t));
 }
 
@@ -46,13 +55,16 @@ class EventQueue {
   private less(a: Ev, b: Ev) { return a.t < b.t || (a.t === b.t && a.seq < b.seq); }
 }
 
+/** 区間を流れる旅客(1日分)。fareJ/fareY はこの区間で得る1人あたり収入(乗継は距離で按分) */
+interface Flow { kind: "local" | "connect"; J: number; Y: number; fareJ: number; fareY: number }
+
 // ---- 会社の状態 ----
 export interface Plane { id: string; type: AircraftType; cabin: CabinConfig; seats: Seats; location: string; busyUntil: number }
 /** 路線: 機材1機が o→d→o を1日 roundTrips 回、firstDepMin(UTC分)から折り返し運航 */
 export interface Route { id: string; o: string; d: string; planeId: string; roundTrips: number; firstDepMin: number; fares: ClassDemand }
 export interface FlightRecord {
   day: number; routeId: string; from: string; to: string; planeId: string; depMin: number;
-  pax: Seats; seats: Seats; cargoKg: number; spilled: number; reputation: number; revenue: number; cost: FlightCost; offloadedByWeight: number;
+  pax: Seats; connectPax: number; seats: Seats; cargoKg: number; spilled: number; reputation: number; revenue: number; cost: FlightCost; offloadedByWeight: number;
 }
 
 export class Simulation {
@@ -63,6 +75,8 @@ export class Simulation {
   routes = new Map<string, Route>();
   log: FlightRecord[] = [];
   reputation = new Map<string, number>();  // 路線IDごと。初期値1.0
+  marketFare = new Map<string, number>();  // 空港ペアごとの見えない市場の運賃水準(基準=1)
+  connectLog: { day: number; o: string; via: string; d: string; paxPerDay: number }[] = [];
   fixedCostLog: { day: number; lease: number; slots: number }[] = [];
   slots = new Map<string, number>();   // 空港ごとの保有枠数
   slotChangeLog: { min: number; iata: string; from: number; to: number; fee: number }[] = [];
@@ -140,19 +154,64 @@ export class Simulation {
     let slots = 0;
     for (const [iata, n] of this.slots) slots += n * slotPricing(airports.get(iata)!.pop).usdPerSlotDay;
     this.cash -= lease + slots; this.fixedCostLog.push({ day, lease, slots });
+    const flows = this.networkDemand(day);
     for (const r of this.routes.values()) {
       const p = this.planes.get(r.planeId)!; const km = this.km(r.o, r.d);
       const legMin = blockHours(p.type, km) * 60 + p.type.minTurnMin;
-      // 同一方向の便数で需要を等分(時間帯による差は未実装)
-      const rep = this.updateReputation(r, p, km);
-      const scale = (x: ClassDemand) => ({ Y: x.Y * rep, J: x.J * rep });
-      const demand = { [r.o]: scale(airportPairDemand(r.o, r.d, r.fares, this.freq)), [r.d]: scale(airportPairDemand(r.d, r.o, r.fares, this.freq)) };
       for (let k = 0; k < r.roundTrips * 2; k++) {
         const from = k % 2 ? r.d : r.o, to = k % 2 ? r.o : r.d, dep = t0 + r.firstDepMin + k * legMin;
-        this.q.push(dep, () => this.fly(day, r, p, from, to, dep, km, demand[from]));
+        this.q.push(dep, () => this.fly(day, r, p, from, to, dep, km, flows.get(`${from}>${to}`) ?? []));
       }
     }
     this.q.push(t0 + MIN_PER_DAY, () => this.startDay(day + 1));
+  }
+
+  /** 1日分の需要を、方向別の区間(from>to)ごとの旅客の流れとして計算。直行(地元)客と、自社便を乗り継ぐ客 */
+  private networkDemand(day: number) {
+    const flows = new Map<string, Flow[]>();
+    const add = (from: string, to: string, f: Flow) => { const k = `${from}>${to}`; (flows.get(k) ?? flows.set(k, []).get(k)!).push(f); };
+    const pairInfo = new Map<string, { r: Route; rep: number; ratioY: number; ratioJ: number }>();
+    for (const r of this.routes.values()) {
+      const p = this.planes.get(r.planeId)!; const km = this.km(r.o, r.d);
+      const rep = this.updateReputation(r, p, km);
+      const ref = referenceFareFor(r.o, r.d);
+      const mfr = this.updateMarketFare(r, ref);
+      pairInfo.set(pairKey(r.o, r.d), { r, rep, ratioY: r.fares.Y / ref, ratioJ: r.fares.J / (ref * 3) });
+      for (const [from, to] of [[r.o, r.d], [r.d, r.o]]) {
+        const dm = pairDemand(from, to, r.fares, this.freq(from, to), mfr);
+        add(from, to, { kind: "local", J: dm.J * rep, Y: dm.Y * rep, fareJ: r.fares.J, fareY: r.fares.Y });
+      }
+    }
+    // 乗継: o-h と h-d の自社路線があり、o-d 直行が無い組合せ。o-dごとに最良の乗継空港のみ
+    const nbr = new Map<string, Set<string>>();
+    for (const r of this.routes.values()) for (const [a, b] of [[r.o, r.d], [r.d, r.o]]) (nbr.get(a) ?? nbr.set(a, new Set()).get(a)!).add(b);
+    for (const [o, hs] of nbr) {
+      const best = new Map<string, { h: string; f: number }>();
+      for (const h of hs) for (const d of nbr.get(h) ?? []) {
+        if (d === o || hs.has(d)) continue;
+        const f = connectionFreq(o, h, d, this.freq(o, h), this.freq(h, d));
+        if (f > (best.get(d)?.f ?? 0)) best.set(d, { h, f });
+      }
+      for (const [d, { h, f }] of best) {
+        const a = pairInfo.get(pairKey(o, h))!, b = pairInfo.get(pairKey(h, d))!;
+        const ref = referenceFareFor(o, d), k1 = this.km(o, h), k2 = this.km(h, d), share1 = k1 / (k1 + k2);
+        const fares = { Y: ref * (a.ratioY + b.ratioY) / 2, J: ref * 3 * (a.ratioJ + b.ratioJ) / 2 };
+        const dm = pairDemand(o, d, fares, f), rep = (a.rep + b.rep) / 2;
+        if (dm.J + dm.Y <= 0) continue;
+        this.connectLog.push({ day, o, via: h, d, paxPerDay: (dm.J + dm.Y) * rep });
+        add(o, h, { kind: "connect", J: dm.J * rep, Y: dm.Y * rep, fareJ: fares.J * share1, fareY: fares.Y * share1 });
+        add(h, d, { kind: "connect", J: dm.J * rep, Y: dm.Y * rep, fareJ: fares.J * (1 - share1), fareY: fares.Y * (1 - share1) });
+      }
+    }
+    return flows;
+  }
+
+  /** 見えない既存会社が自社の値下げに追随する。値上げすれば元に戻る */
+  private updateMarketFare(r: Route, ref: number) {
+    const k = pairKey(r.o, r.d), M = MARKET_RESPONSE;
+    const target = Math.max(M.floor, 1 - M.match * Math.max(0, 1 - r.fares.Y / ref));
+    const cur = this.marketFare.get(k) ?? 1, next = cur + (target - cur) * M.dailyStep;
+    this.marketFare.set(k, next); return next;
   }
 
   private updateReputation(r: Route, p: Plane, km: number) {
@@ -166,9 +225,12 @@ export class Simulation {
     return next;
   }
 
-  private fly(day: number, r: Route, p: Plane, from: string, to: string, dep: number, km: number, daily: ClassDemand) {
+  private fly(day: number, r: Route, p: Plane, from: string, to: string, dep: number, km: number, daily: Flow[]) {
     const n = this.freq(from, to);
-    const want = { J: daily.J / n, Y: daily.Y / n };
+    const want = { J: daily.reduce((s, f) => s + f.J, 0) / n, Y: daily.reduce((s, f) => s + f.Y, 0) / n };
+    const conn = daily.filter((f) => f.kind === "connect").reduce((s, f) => s + f.J + f.Y, 0) / n;
+    // 1人あたり平均運賃(需要で加重)。満席時は流れに比例して配分
+    const avgFare = (c: "J" | "Y") => { const w = daily.reduce((s, f) => s + f[c], 0); return w > 0 ? daily.reduce((s, f) => s + f[c] * (c === "J" ? f.fareJ : f.fareY), 0) / w : 0; };
     const pax: Seats = { J: Math.min(p.seats.J, Math.round(want.J)), Y: Math.min(p.seats.Y, Math.round(want.Y)) };
     // 重量制限: 旅客優先、残りを貨物
     let payload = payloadLimitKg(p.type, km), offloaded = 0;
@@ -179,11 +241,12 @@ export class Simulation {
     }
     payload -= (pax.J + pax.Y) * PRICES.paxKg;
     const cargoKg = Math.max(0, Math.min(p.type.bellyCargoKg, payload, (want.J + want.Y) * PRICES.cargoKgPerPax));
-    const revenue = pax.J * r.fares.J + pax.Y * r.fares.Y + cargoKg * PRICES.cargoUsdPerKg(km);
+    const revenue = pax.J * avgFare("J") + pax.Y * avgFare("Y") + cargoKg * PRICES.cargoUsdPerKg(km);
+    const tot = want.J + want.Y, connectPax = tot > 0 ? Math.round((pax.J + pax.Y) * conn / tot) : 0;
     const cost = flightCost(p.type, km, pax.J + pax.Y);
     this.cash += revenue - totalCost(cost);
     p.location = to;
-    this.log.push({ day, routeId: r.id, from, to, planeId: p.id, depMin: dep, pax, seats: { ...p.seats }, cargoKg: Math.round(cargoKg),
+    this.log.push({ day, routeId: r.id, from, to, planeId: p.id, depMin: dep, pax, connectPax, seats: { ...p.seats }, cargoKg: Math.round(cargoKg),
       spilled: Math.max(0, Math.round(want.J + want.Y) - pax.J - pax.Y), reputation: this.reputation.get(r.id) ?? 1, revenue, cost, offloadedByWeight: offloaded });
   }
 }

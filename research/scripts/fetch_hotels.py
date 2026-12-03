@@ -5,6 +5,7 @@ out = f"{D}/airport_hotels.csv"; done = set()
 if os.path.exists(out): done = {r["iata"] for r in csv.DictReader(open(out))}
 only = set(open(LIST).read().split()) if LIST else None
 rows = [r for r in csv.DictReader(open(f"{D}/catchment.csv")) if (not only or r["iata"] in only) and r["iata"] not in done]
+rows.sort(key=lambda r: -int(r["pop50"]))  # 人口の大きい空港から
 f = open(out, "a", newline=""); w = csv.writer(f)
 if not done: w.writerow(["iata", "hotels50"])
 Q = 'SELECT (COUNT(DISTINCT ?h) AS ?n) WHERE {{ SERVICE wikibase:around {{ ?h wdt:P625 ?l. bd:serviceParam wikibase:center "Point({lon} {lat})"^^geo:wktLiteral. bd:serviceParam wikibase:radius "50". }} ?h wdt:P31/wdt:P279* wd:Q27686. }}'

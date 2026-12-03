@@ -17,9 +17,21 @@
   "logPopSum": 0.954
  },
  "layer3Market": {
-  "logPopSum": 1.084,
-  "largeAirport": 1.913,
-  "note": "layer3_test.py 列2,3: 交差検証 中央値x1.61"
+  "logAccessSum": 1.176,
+  "largeAirport": 1.992,
+  "note": "layer3_test.py 列4,3(到達圏50km人口+大規模空港): 交差検証 中央値x1.59"
+ },
+ "border": {
+  "const": -1.9824,
+  "logKmMinus8": -0.5518,
+  "neighbor": -0.3475,
+  "neighborCountries": {
+   "US": [
+    "CA",
+    "MX"
+   ]
+  },
+  "note": "T-100 International Market 2024(全社)の米国全体×外国地域で推定。乗継旅客を含むため外国側ハブは過大"
  },
  "fare": {
   "a": 11.44,

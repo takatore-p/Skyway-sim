@@ -43,9 +43,9 @@ with open(f"{D}/airport_landmass.csv", "w", newline="") as f:
     for r in csv.DictReader(open(f"{D}/catchment.csv")):
         i = locate(float(r["lon"]), float(r["lat"]))
         if i < 0: n_miss += 1; w.writerow([r["iata"], -1, 0]); continue
-        if area[find(i)] < 30:  # 埋立空港島(関空・香港など): 4km以内のより大きい陸塊に接続とみなす
-            p = Point(float(r["lon"]), float(r["lat"]))
-            near = [int(k) for k in tree.query(p.buffer(0.04), predicate="intersects") if find(int(k)) != find(i) and area[find(int(k))] > area[find(i)]]
+        if area[find(i)] < 1500:  # 空港島・橋で渡れる近接島(仁川など): 2.5km以内のより大きい陸塊に接続とみなす
+            zone = geoms[i].buffer(0.025) if area[find(i)] >= 30 else Point(float(r["lon"]), float(r["lat"])).buffer(0.04)  # 島の外周から約2.5km
+            near = [int(k) for k in tree.query(zone, predicate="intersects") if find(int(k)) != find(i) and area[find(int(k))] > area[find(i)]]
             if near: i = max(near, key=lambda k: area[find(k)])
         w.writerow([r["iata"], find(i), round(area[find(i)])])
 print("陸塊ポリゴン", len(geoms), "未判定空港", n_miss)

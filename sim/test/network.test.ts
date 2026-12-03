@@ -1,0 +1,57 @@
+import { describe, expect, it } from "vitest";
+import { borderFactor, connectionFreq, hasRealRoute, marketFreq, unservedPairs } from "../src/demand";
+import { MIN_PER_DAY, Simulation, reputationTarget } from "../src/sim";
+import { referenceFareFor } from "../src/demand";
+import { airports, regions } from "../src/world";
+
+const narrow = { sections: [{ cls: "J" as const, rows: 2, pitchIn: 38 }, { cls: "Y" as const, rows: 27, pitchIn: 30 }] };
+const A = (x: string) => airports.get(x)!;
+
+describe("国際線・実路線", () => {
+  it("国際線は国内より需要倍率が小さく、遠いほど小さい", () => {
+    const tyo = regions.get(A("HND").region)!, sel = regions.get(A("ICN").region)!, lon = regions.get(A("LHR").region)!;
+    expect(borderFactor(tyo, tyo, 500)).toBe(1);
+    expect(borderFactor(tyo, sel, 1200)).toBeLessThan(0.5);
+    expect(borderFactor(tyo, lon, 9500)).toBeLessThan(borderFactor(tyo, sel, 1200));
+  });
+  it("実路線の無いペアは見えない競合が少ない", () => {
+    expect(hasRealRoute("HND", "CTS")).toBe(true);
+    const cands = unservedPairs("HND", { onlyNoRealRoute: true, limit: 5 });
+    expect(cands.length).toBe(5);
+    expect(cands.every((c) => !c.realRoute && c.demandOneWay > 0)).toBe(true);
+  });
+  it("迂回の大きい乗継は成立しない", () => {
+    expect(connectionFreq("CTS", "HND", "FUK", 5, 5)).toBeGreaterThan(0);
+    expect(connectionFreq("CTS", "FUK", "SDJ", 5, 5)).toBe(0);
+  });
+});
+
+describe("乗継需要", () => {
+  it("ハブ経由で乗継客が乗る", () => {
+    const s = new Simulation(1e8);
+    s.addPlane("P1", "A20N", narrow, "HND"); s.addPlane("P2", "A20N", narrow, "HND");
+    for (const a of ["HND", "CTS", "FUK"]) s.setSlots(a, 20);
+    s.addRoute({ id: "R1", o: "HND", d: "CTS", planeId: "P1", roundTrips: 4, firstDepMin: 0 });
+    s.addRoute({ id: "R2", o: "HND", d: "FUK", planeId: "P2", roundTrips: 3, firstDepMin: 0 });
+    s.advanceTo(2 * MIN_PER_DAY - 1);
+    expect(s.connectLog.some((c) => c.via === "HND" && ((c.o === "CTS" && c.d === "FUK") || (c.o === "FUK" && c.d === "CTS")))).toBe(true);
+    expect(s.log.reduce((x, f) => x + f.connectPax, 0)).toBeGreaterThan(0);
+  });
+});
+
+describe("値下げ対策", () => {
+  it("安売りは評判を下げる", () => expect(reputationTarget(0.6, 30)).toBeLessThan(reputationTarget(0.9, 30)));
+  it("値下げを続けると見えない市場の運賃も下がる", () => {
+    const s = new Simulation(1e8);
+    s.addPlane("P", "A20N", narrow, "HND"); s.setSlots("HND", 10); s.setSlots("CTS", 10);
+    s.addRoute({ id: "R", o: "HND", d: "CTS", planeId: "P", roundTrips: 3, firstDepMin: 0, fares: { Y: referenceFareFor("HND", "CTS") * 0.7 } });
+    s.advanceTo(90 * MIN_PER_DAY);
+    const m = s.marketFare.get("CTS-HND")!;
+    expect(m).toBeLessThan(0.9); expect(m).toBeGreaterThanOrEqual(0.7);
+  });
+  it("実路線の無いペアでは見えない便数が小さい", () => {
+    const [c] = unservedPairs("HND", { onlyNoRealRoute: true, limit: 1 });
+    const dem = c.demandOneWay / 140;
+    expect(marketFreq(A("HND"), A(c.iata))).toBeLessThan(Math.max(0.5, dem) + 1e-9);
+  });
+});

@@ -30,6 +30,7 @@ od["g"] = np.minimum(od.r1, od.r2).astype(int).astype(str) + "-" + np.maximum(od
 served = seats[seats > 50].index
 reg_apts = apt_reg[apt_reg.index.isin(served)].groupby(apt_reg[apt_reg.index.isin(served)]).apply(lambda s: list(s.index))
 G = od.groupby("g").pax_day.sum(); G = G[G >= 20]  # 総量20人/日以上の地域ペア
+acc = pd.read_csv(f"{D}/access_pop.csv").drop_duplicates("iata").set_index("iata").access50
 rows = []
 for g, tot in G.items():
     r1, r2 = map(int, g.split("-")); A, B = reg_apts.get(r1, []), reg_apts.get(r2, [])
@@ -39,10 +40,10 @@ for g, tot in G.items():
         for y_ in B:
             k = (min(x, y_), max(x, y_))
             rows.append((g, x, y_, obs.get(k, 0.0), freq.get(k, 0.0), seats.get(x, 0), seats.get(y_, 0), cat.pop50.get(x, 1), cat.pop50.get(y_, 1),
-                         (cat.type.get(x) == "large_airport") + (cat.type.get(y_) == "large_airport")))
-df = pd.DataFrame(rows, columns=["g", "a", "b", "y", "freq", "sa", "sb", "pa", "pb", "large"])
-X = np.c_[np.log1p(df.freq), np.log(df.sa) + np.log(df.sb), np.log1p(df.pa) + np.log1p(df.pb), df.large]
-names = ["log(1+直行便/日)", "log座席(両端和)", "log後背人口(両端和)", "大規模空港数"]
+                         (cat.type.get(x) == "large_airport") + (cat.type.get(y_) == "large_airport"), acc.get(x, 1), acc.get(y_, 1)))
+df = pd.DataFrame(rows, columns=["g", "a", "b", "y", "freq", "sa", "sb", "pa", "pb", "large", "qa", "qb"])
+X = np.c_[np.log1p(df.freq), np.log(df.sa) + np.log(df.sb), np.log1p(df.pa) + np.log1p(df.pb), df.large, np.log1p(df.qa) + np.log1p(df.qb)]
+names = ["log(1+直行便/日)", "log座席(両端和)", "log後背人口(両端和)", "大規模空港数", "log到達圏人口(両端和)"]
 COLS = [int(c) for c in sys.argv[3].split(",")] if len(sys.argv) > 3 else [0, 1, 2]
 X = X[:, COLS]; names = [names[c] for c in COLS]
 gi = pd.factorize(df.g)[0]; ng = gi.max() + 1; y = df.y.values

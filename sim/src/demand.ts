@@ -1,20 +1,30 @@
 import overrides from "../data/overrides.json" with { type: "json" };
+import realRoutesJson from "../data/real_routes.json" with { type: "json" };
 import { Airport, Region, airports, airportsByRegion, coef, greatCircleKm, pairKey, railHours, regions } from "./world";
 
 /** 研究で推定していない仮パラメータ。調整前提 */
 export const ASSUMED = {
-  borderFactor: 0.2,          // 国際線の需要倍率(国境効果)。米国内データでは推定不能
   railT0: 3.19, railK: 1.28,  // 鉄道シェア = 1/(1+exp(k*(t-t0)))。東京-大阪の航空≈3割, 東京-福岡の航空≈9割に合わせた
   premiumShare: 0.08,         // 基準運賃時の需要に占めるJ客の比率
   premiumFareMult: 3.0,       // J基準運賃 = Y基準運賃 × この倍率
   elasticity: { Y: -1.6, J: -0.7 },  // 1社あたりの自己価格弾力性(市場全体の値より大きい)
+  marketElasticity: -1.0,     // 市場全体の運賃水準が下がったときの市場拡大
   capturableShare: 0.4,       // 自社が取り得る上限比率(既存会社は描かない代わり)
   // 見えない市場全体との便数シェア(S字): 自社シェア = f^a / (f^a + F^a)。F = 市場需要 / 1便あたり平均旅客
   freqShare: { alpha: 1.1, avgPaxPerFlight: 140 },
+  noRealRouteFactor: 0.25,    // 実路線(直行便)が無い空港ペアでは、競合は乗継便のみ → 見えない便数をこの倍率に
+  connection: { freqFactor: 0.5, maxDetour: 1.5, detourPower: 3 }, // 乗継便の実効便数 = min(f1,f2)×0.5×(1/迂回率)^3
 };
 
-const L1 = coef.layer1, L3 = coef.layer3;
+const L1 = coef.layer1, L3 = coef.layer3, BORDER = coef.border!;
 const lk = (km: number) => Math.log(Math.max(km, 30));
+
+/** 国境効果(国内=1)。米国発着国際線2024年の実績で推定 */
+export function borderFactor(a: Region, b: Region, km: number): number {
+  if (a.country === b.country) return 1;
+  const neighbor = a.landmass === b.landmass && km < 1500 ? 1 : 0;  // 陸続きの近隣国
+  return Math.exp(BORDER.const + BORDER.logKmMinus8 * (lk(km) - 8) + BORDER.neighbor * neighbor);
+}
 
 /** 層1: 地域ペアの潜在需要(人/日, 往復両方向の合計)。基準運賃・鉄道なしの値 */
 export function latentRegionDemand(a: Region, b: Region): number {
@@ -27,7 +37,7 @@ export function latentRegionDemand(a: Region, b: Region): number {
     + L1.hotelDensitySum * (a.hotelDensity + b.hotelDensity) + L1.isolationSum * (a.isolation + b.isolation)
     + L1.ringSum * (a.ringLog + b.ringLog);
   const mult = (r: Region) => (overrides.regionDemandMultiplier as Record<string, { mult: number }>)[r.id]?.mult ?? 1;
-  return Math.exp(eta) * mult(a) * mult(b) * (a.country === b.country ? 1 : ASSUMED.borderFactor);
+  return Math.exp(eta) * mult(a) * mult(b) * borderFactor(a, b, km);
 }
 
 /** 層2: 飛行機のシェア(鉄道との競合) */
@@ -64,7 +74,7 @@ export function referenceFareFor(o: string, d: string): number {
   return referenceFare(greatCircleKm(a, b)) * Math.sqrt(fareLevel(a.region) * fareLevel(b.region));
 }
 
-/** 層3: 地域ペア内で、空港ペア(o,d)が選ばれる割合。freq(o,d) はその空港ペアの1日あたり直行便数 */
+/** 層3: 地域ペア内で、空港ペア(o,d)が選ばれる割合(研究用の便数込みモデル) */
 export function airportPairShare(o: Airport, d: Airport, freq: (o: string, d: string) => number): number {
   const A = airportsByRegion.get(o.region) ?? [], B = airportsByRegion.get(d.region) ?? [];
   const u = (x: Airport, y: Airport) => Math.exp(L3.logFreq * Math.log1p(freq(x.iata, y.iata)) + L3.logPopSum * (Math.log1p(x.pop) + Math.log1p(y.pop)));
@@ -73,19 +83,29 @@ export function airportPairShare(o: Airport, d: Airport, freq: (o: string, d: st
   return sum > 0 ? u(o, d) / sum : 0;
 }
 
-/** 空港ペアの市場全体の需要(人/日, 片方向, 基準運賃)。空港選択は後背地人口と大規模空港かどうかで配分(自社便数で市場が膨らまないように) */
+const mcache = new Map<string, number>();
+/** 空港ペアの市場全体の需要(人/日, 片方向, 基準運賃)。空港選択は到達圏人口(半径50km, 重複可)と大規模空港かどうかで配分 */
 export function marketPairDemand(o: Airport, d: Airport): number {
+  const key = pairKey(o.iata, d.iata);
+  const hit = mcache.get(key); if (hit !== undefined) return hit;
   const M = coef.layer3Market;
   const A = airportsByRegion.get(o.region) ?? [], B = airportsByRegion.get(d.region) ?? [];
-  const u = (x: Airport, y: Airport) => Math.exp(M.logPopSum * (Math.log1p(x.pop) + Math.log1p(y.pop))
+  const u = (x: Airport, y: Airport) => Math.exp(M.logAccessSum * (Math.log1p(x.access) + Math.log1p(y.access))
     + M.largeAirport * (Number(x.type === "large_airport") + Number(y.type === "large_airport")));
   let sum = 0;
   for (const x of A) for (const y of B) sum += u(x, y);
-  return sum > 0 ? regionAirDemandOneWay(o.region, d.region) * u(o, d) / sum : 0;
+  const v = sum > 0 ? regionAirDemandOneWay(o.region, d.region) * u(o, d) / sum : 0;
+  mcache.set(key, v); return v;
 }
-/** 見えない市場の便数(片方向/日) */
-export const marketFreq = (o: Airport, d: Airport) => Math.max(1, marketPairDemand(o, d) / ASSUMED.freqShare.avgPaxPerFlight);
-/** 自社の取り分 = min(上限比率, 便数シェアのS字) */
+
+const realRoutes = new Set<string>(realRoutesJson.pairs);
+/** 実在の直行便がある空港ペアか(OpenFlights 2014年時点) */
+export const hasRealRoute = (o: string, d: string) => realRoutes.has(pairKey(o, d));
+
+/** 見えない市場の便数(片方向/日)。実路線が無ければ乗継便だけなので小さい */
+export const marketFreq = (o: Airport, d: Airport) =>
+  Math.max(0.5, marketPairDemand(o, d) / ASSUMED.freqShare.avgPaxPerFlight * (hasRealRoute(o.iata, d.iata) ? 1 : ASSUMED.noRealRouteFactor));
+/** 自社の取り分 = min(上限比率, 便数シェアのS字)。f は自社の実効便数(片方向/日) */
 export function playerShare(o: Airport, d: Airport, f: number): number {
   if (f <= 0) return 0;
   const a = ASSUMED.freqShare.alpha, F = marketFreq(o, d);
@@ -96,14 +116,44 @@ export function playerShare(o: Airport, d: Airport, f: number): number {
 export const fareMultiplier = (fare: number, ref: number, e: number) => (Math.max(fare, 1) / ref) ** e;
 
 export interface ClassDemand { Y: number; J: number }
-/** 空港ペアの片方向・1日あたりのクラス別需要 */
-export function airportPairDemand(o: string, d: string, fares: ClassDemand, freq: (o: string, d: string) => number): ClassDemand {
+/**
+ * 空港ペアの片方向・1日あたりのクラス別需要。
+ * effFreq: 自社の実効便数, marketFareRatio: 見えない市場の運賃水準(基準=1, 自社の値下げに追随して下がる)
+ */
+export function pairDemand(o: string, d: string, fares: ClassDemand, effFreq: number, marketFareRatio = 1): ClassDemand {
   const ao = airports.get(o), ad = airports.get(d);
   if (!ao || !ad) throw new Error(`未知の空港 ${o} ${d}`);
-  const base = marketPairDemand(ao, ad) * playerShare(ao, ad, freq(o, d));
-  const ref = referenceFareFor(o, d);
+  const market = marketPairDemand(ao, ad) * marketFareRatio ** ASSUMED.marketElasticity;
+  const base = market * playerShare(ao, ad, effFreq);
+  const ref = referenceFareFor(o, d) * marketFareRatio;
   return {
     Y: base * (1 - ASSUMED.premiumShare) * fareMultiplier(fares.Y, ref, ASSUMED.elasticity.Y),
     J: base * ASSUMED.premiumShare * fareMultiplier(fares.J, ref * ASSUMED.premiumFareMult, ASSUMED.elasticity.J),
   };
+}
+/** 互換用: 直行便の需要 */
+export const airportPairDemand = (o: string, d: string, fares: ClassDemand, freq: (o: string, d: string) => number, mfr = 1) =>
+  pairDemand(o, d, fares, freq(o, d), mfr);
+
+/** 乗継便の実効便数(迂回が大きすぎれば0) */
+export function connectionFreq(o: string, h: string, d: string, f1: number, f2: number): number {
+  const A = airports.get(o)!, H = airports.get(h)!, D = airports.get(d)!;
+  const detour = (greatCircleKm(A, H) + greatCircleKm(H, D)) / Math.max(greatCircleKm(A, D), 1);
+  const C = ASSUMED.connection;
+  if (detour > C.maxDetour) return 0;
+  return Math.min(f1, f2) * C.freqFactor * (1 / detour) ** C.detourPower;
+}
+
+/** 自社が就航していない(実路線も無い)需要の大きい空港ペア。新規路線の候補探し用 */
+export function unservedPairs(fromIata: string, opts: { limit?: number; minKm?: number; onlyNoRealRoute?: boolean } = {}) {
+  const o = airports.get(fromIata); if (!o) throw new Error(`未知の空港 ${fromIata}`);
+  const out: { iata: string; name: string; country: string; km: number; demandOneWay: number; realRoute: boolean }[] = [];
+  for (const d of airports.values()) {
+    if (d.iata === o.iata || d.region === o.region || d.type === "small_airport") continue;
+    const km = greatCircleKm(o, d); if (km < (opts.minKm ?? 150)) continue;
+    const real = hasRealRoute(o.iata, d.iata);
+    if (opts.onlyNoRealRoute && real) continue;
+    out.push({ iata: d.iata, name: d.name, country: d.country, km: Math.round(km), demandOneWay: marketPairDemand(o, d), realRoute: real });
+  }
+  return out.sort((a, b) => b.demandOneWay - a.demandOneWay).slice(0, opts.limit ?? 20);
 }
