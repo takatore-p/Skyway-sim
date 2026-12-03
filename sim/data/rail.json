@@ -1,0 +1,13 @@
+{
+  "note": "主要都市ペアの最速級列車の所要時間[h](概数)。キーは各都市の代表空港IATA。地域IDに変換して使う",
+  "hours": {
+    "HND-ITM": 2.45, "HND-NGO": 1.6, "HND-SDJ": 1.5, "HND-HIJ": 3.9, "HND-OKJ": 3.2, "HND-FUK": 4.9, "HND-KMQ": 2.5,
+    "HND-AOJ": 3.2, "HND-AXT": 3.8, "HND-KIJ": 2.1, "HND-HKD": 4.0, "HND-TOY": 2.2, "HND-UKB": 2.75,
+    "ITM-FUK": 2.3, "ITM-KOJ": 3.75, "ITM-KMJ": 3.0, "NGO-FUK": 3.3, "ITM-HIJ": 1.4,
+    "JFK-DCA": 2.9, "JFK-BOS": 3.75, "BOS-DCA": 6.6, "JFK-PHL": 1.2,
+    "LHR-CDG": 2.3, "CDG-LYS": 2.0, "CDG-MRS": 3.1, "CDG-BRU": 1.4, "CDG-AMS": 3.3, "MAD-BCN": 2.5, "MAD-SVQ": 2.4,
+    "FRA-MUC": 3.2, "FRA-BER": 3.9, "MUC-BER": 4.0, "FCO-MXP": 3.0, "FCO-NAP": 1.2,
+    "PEK-PVG": 4.3, "PEK-CAN": 8.0, "PVG-CAN": 6.8, "CAN-HKG": 1.0, "PEK-XIY": 4.5, "PVG-NKG": 1.0,
+    "ICN-PUS": 2.25, "TPE-KHH": 1.6
+  }
+}

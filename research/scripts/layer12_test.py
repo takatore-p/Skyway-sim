@@ -66,6 +66,8 @@ for name, cols in specs.items():
         print(f"   実績{lo}-{hi:.0g}人/日 {m.sum()}ペア: 誤差中央値x{np.median(r):.2f} 90%x{np.percentile(r,90):.2f}")
     if name == "+ホテル密度+孤立度":
         pd.DataFrame(dict(r1=rg.index[i], r2=rg.index[j], y=y, pred=pred)).to_csv(f"{D}/layer1_pred.csv", index=False)
+        import json; json.dump(dict(zip(["const", "logPopSmall", "logPopLarge", "logIncProd", "logKm", "logKmMinus7Sq", "shortPenalty600", "waterShort1500", "hotelDensitySum", "isolationSum", "ringSum"],
+                                       [round(float(v), 4) for v in ppml(X, y)])), open(f"{D}/layer1_coef.json", "w"), indent=1)
     if name == "+海越え×短距離(層2)":
         res = pd.DataFrame(dict(a=a.index, b=b.index, km=km.round(), y=y.round(1), pred=pred.round(1))); res["ratio"] = (res.y / res.pred).round(2)
         res.to_csv(f"{D}/layer12_resid.csv", index=False)

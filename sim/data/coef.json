@@ -1,0 +1,24 @@
+{
+ "layer1": {
+  "const": -35.8996,
+  "logPopSmall": 1.4316,
+  "logPopLarge": 0.9252,
+  "logIncProd": 0.3554,
+  "logKm": -0.3086,
+  "logKmMinus7Sq": -0.3562,
+  "shortPenalty600": -1.4569,
+  "waterShort1500": 2.0065,
+  "hotelDensitySum": 0.653,
+  "isolationSum": 0.1849,
+  "ringSum": -0.078
+ },
+ "layer3": {
+  "logFreq": 1.462,
+  "logPopSum": 0.954
+ },
+ "fare": {
+  "a": 11.44,
+  "b": 0.398,
+  "note": "USD片道, DB1B 2024 米国内(旅客加重), fare=a*km^b"
+ }
+}
