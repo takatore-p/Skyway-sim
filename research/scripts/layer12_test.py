@@ -50,3 +50,17 @@ for name, cols in specs.items():
     if name != "層1のみ":
         res = pd.DataFrame(dict(a=a.index, b=b.index, km=km.round(), y=y.round(1), pred=pred.round(1))); res["ratio"] = (res.y / res.pred).round(2)
         res.to_csv(f"{D}/layer12_resid.csv", index=False)
+# 都市魅力度(地域固定効果)を加えた場合の上限精度。i<j の両側に同じ地域ダミー(無向なので和)
+if len(sys.argv) > 3:
+    R = len(rg); FE = np.zeros((len(y), R)); FE[np.arange(len(y)), i] += 1; FE[np.arange(len(y)), j] += 1
+    X = np.c_[tuple(specs["+海越え×短距離(層2)"])][:, [0, 3, 4, 5, 6, 7]]  # 人口は固定効果に吸収されるため除外
+    X = np.c_[X, FE[:, 1:]]; pred = np.empty(len(y))
+    for k in range(5): tr = fold != k; pred[~tr] = np.exp(X[~tr] @ ppml(X[tr], y[tr]))
+    print(" +都市固定効果:")
+    for lo, hi in ((10, 100), (100, 1e9)):
+        m = (y >= lo) & (y < hi); r = np.exp(abs(np.log(pred[m] / y[m])))
+        print(f"   実績{lo}-{hi:.0g}人/日 {m.sum()}ペア: 誤差中央値x{np.median(r):.2f} 90%x{np.percentile(r,90):.2f}")
+    bf = ppml(X, y); fe = pd.Series(np.r_[0, bf[6:]], index=rg.index)
+    resid_pop = fe - np.polyfit(np.log(rg["pop"]), fe, 1)[0] * np.log(rg["pop"])
+    ma2 = ma.groupby("mkt").iata.first()
+    s = resid_pop.sort_values(); print("   魅力度(人口で説明できない分) 上位:", [ma2.get(k) for k in s.index[-10:]][::-1]); print("   下位:", [ma2.get(k) for k in s.index[:10]])
