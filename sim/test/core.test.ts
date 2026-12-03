@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AIRCRAFT, seatsOf } from "../src/aircraft";
-import { ASSUMED, airportPairDemand, marketFreq, playerShare, referenceFare } from "../src/demand";
+import { ASSUMED, airportPairDemand, marketFreq, playerShare, referenceFareFor } from "../src/demand";
 import { isSlotTier, payloadLimitKg, slotPricing, totalCost } from "../src/economics";
 import { MIN_PER_DAY, Simulation, reputationTarget } from "../src/sim";
 import { airports, greatCircleKm } from "../src/world";
@@ -24,7 +24,7 @@ describe("重量・航続距離", () => {
 });
 
 describe("需要", () => {
-  const ref = referenceFare(km("HND", "CTS"));
+  const ref = referenceFareFor("HND", "CTS");
   it("運賃を上げると需要が減る", () => {
     const f = () => 4;
     expect(airportPairDemand("HND", "CTS", { Y: ref * 1.5, J: ref * 3 }, f).Y).toBeLessThan(airportPairDemand("HND", "CTS", { Y: ref, J: ref * 3 }, f).Y);
@@ -92,7 +92,7 @@ describe("釣り合いの仕組み", () => {
   it("高運賃を続けると評判と旅客が徐々に減る", () => {
     const s = new Simulation(1e8);
     s.addPlane("P1", "A20N", narrow, "HND"); s.setSlots("HND", 10); s.setSlots("CTS", 10);
-    s.addRoute({ id: "R", o: "HND", d: "CTS", planeId: "P1", roundTrips: 3, firstDepMin: 0, fares: { Y: referenceFare(km("HND", "CTS")) * 2.5 } });
+    s.addRoute({ id: "R", o: "HND", d: "CTS", planeId: "P1", roundTrips: 3, firstDepMin: 0, fares: { Y: referenceFareFor("HND", "CTS") * 2.5 } });
     s.advanceTo(60 * MIN_PER_DAY);
     expect(s.reputation.get("R")!).toBeLessThan(0.6);
   });
@@ -107,5 +107,12 @@ describe("便数シェア", () => {
     expect(playerShare(o, d, 4)).toBeLessThan(4 / (4 + F));  // alpha>1: 少便数は便数比より不利
     expect(playerShare(o, d, 20)).toBeGreaterThan(playerShare(o, d, 10));
     expect(playerShare(o, d, 10000)).toBe(ASSUMED.capturableShare);
+  });
+});
+
+describe("運賃水準", () => {
+  it("日本の国内線は米国の約0.7倍、ANA実績(約22円/人キロ)に近い", () => {
+    const yenPerKm = (referenceFareFor("HND", "CTS") * 152) / km("HND", "CTS");
+    expect(yenPerKm).toBeGreaterThan(17); expect(yenPerKm).toBeLessThan(30);
   });
 });

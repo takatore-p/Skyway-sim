@@ -37,7 +37,7 @@ for (const r of sim.routes.values()) {
   const rev = f.reduce((s, x) => s + x.revenue, 0), cost = f.reduce((s, x) => s + totalCost(x.cost), 0);
   const spill = f.reduce((s, x) => s + x.spilled, 0);
   const ao = airports.get(r.o)!, ad = airports.get(r.d)!;
-  console.log(`${r.id} ${r.o}-${r.d} 市場${marketFreq(ao, ad).toFixed(0)}便/日 自社${r.roundTrips}便 取り分${(100 * playerShare(ao, ad, r.roundTrips)).toFixed(1)}% 評判${sim.reputation.get(r.id)!.toFixed(2)} 便${f.length} 搭乗率${(100 * pax / seats).toFixed(0)}% 取りこぼし${fmt(spill)}人 運賃Y$${fmt(r.fares.Y)} 収入$${fmt(rev)} 変動費$${fmt(cost)} 便利益$${fmt(rev - cost)}`);
+  console.log(`${r.id} ${r.o}-${r.d} 市場${marketFreq(ao, ad).toFixed(0)}便/日 自社${r.roundTrips}便 取り分${(100 * playerShare(ao, ad, r.roundTrips)).toFixed(1)}% 評判${sim.reputation.get(r.id)!.toFixed(2)} 便${f.length} 搭乗率${(100 * pax / seats).toFixed(0)}% 取りこぼし${fmt(spill)}人 運賃Y$${fmt(r.fares.Y)}(¥${fmt(r.fares.Y * 152)}) 収入$${fmt(rev)} 変動費$${fmt(cost)} 便利益$${fmt(rev - cost)}`);
 }
 const lease = sim.fixedCostLog.reduce((s, x) => s + x.lease, 0), slots = sim.fixedCostLog.reduce((s, x) => s + x.slots, 0);
 const fees = sim.slotChangeLog.reduce((s, x) => s + x.fee, 0);

@@ -32,6 +32,8 @@ json.dump(dict(source="GHSL2025, Kummu GDP2024, OurAirports, Nelson2019, Wikidat
           open(f"{OUT}/world.json", "w"), ensure_ascii=False, separators=(",", ":"))
 coef = dict(layer1=json.load(open(f"{D}/layer1_coef.json")), layer3=dict(logFreq=1.462, logPopSum=0.954),
             layer3Market=dict(logPopSum=1.084, largeAirport=1.913, note="layer3_test.py 列2,3: 交差検証 中央値x1.61"),
-            fare=dict(a=11.44, b=0.398, note="USD片道, DB1B 2024 米国内(旅客加重), fare=a*km^b"))
+            fare=dict(a=11.44, b=0.398, note="USD片道, DB1B 2024 米国内(旅客加重), fare=a*km^b",
+                      usIncome=91131, incomeGamma=0.656, min=0.35, max=1.2,
+                      calib="地域係数=(所得/米国平均)^gamma。gammaはANA 2024年度国内線(22.3円/人キロ, 平均約760km, 152円/USD)が米国曲線の0.69倍になるよう決定"))
 json.dump(coef, open(f"{OUT}/coef.json", "w"), ensure_ascii=False, indent=1)
 print(f"地域 {len(regions)} / 空港 {len(airports)} / ホテル実測の地域 {int((~R.hotelsImputed).sum())}")

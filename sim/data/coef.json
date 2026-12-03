@@ -24,6 +24,11 @@
  "fare": {
   "a": 11.44,
   "b": 0.398,
-  "note": "USD片道, DB1B 2024 米国内(旅客加重), fare=a*km^b"
+  "note": "USD片道, DB1B 2024 米国内(旅客加重), fare=a*km^b",
+  "usIncome": 91131,
+  "incomeGamma": 0.656,
+  "min": 0.35,
+  "max": 1.2,
+  "calib": "地域係数=(所得/米国平均)^gamma。gammaはANA 2024年度国内線(22.3円/人キロ, 平均約760km, 152円/USD)が米国曲線の0.69倍になるよう決定"
  }
 }

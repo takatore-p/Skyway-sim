@@ -1,5 +1,5 @@
 import { AIRCRAFT, AircraftType, CabinConfig, Seats, blockHours, seatsOf } from "./aircraft";
-import { ClassDemand, airportPairDemand, referenceFare } from "./demand";
+import { ClassDemand, airportPairDemand, referenceFareFor } from "./demand";
 import { FlightCost, PRICES, flightCost, isSlotTier, payloadLimitKg, slotPricing, totalCost } from "./economics";
 import { airports, greatCircleKm, pairKey } from "./world";
 
@@ -108,7 +108,7 @@ export class Simulation {
       const need = this.slotUsage(x, r.id) + 2 * r.roundTrips, have = this.slots.get(x) ?? 0;
       if (need > have) throw new Error(`${x}: 発着枠不足 (必要${need} / 保有${have})`);
     }
-    const ref = referenceFare(km);
+    const ref = referenceFareFor(r.o, r.d);
     const route: Route = { ...r, fares: { Y: r.fares?.Y ?? ref, J: r.fares?.J ?? ref * 3 } };
     this.routes.set(r.id, route);
   }
@@ -159,7 +159,7 @@ export class Simulation {
     const ys = p.cabin.sections.filter((s) => s.cls === "Y");
     const rows = ys.reduce((s, x) => s + x.rows, 0);
     const pitch = rows ? ys.reduce((s, x) => s + x.rows * x.pitchIn, 0) / rows : 34;
-    const target = reputationTarget(r.fares.Y / referenceFare(km), pitch);
+    const target = reputationTarget(r.fares.Y / referenceFareFor(r.o, r.d), pitch);
     const cur = this.reputation.get(r.id) ?? 1;
     const next = cur + (target - cur) * REPUTATION.dailyStep;
     this.reputation.set(r.id, next);

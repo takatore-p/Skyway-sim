@@ -7,10 +7,10 @@ export const ASSUMED = {
   railT0: 3.19, railK: 1.28,  // 鉄道シェア = 1/(1+exp(k*(t-t0)))。東京-大阪の航空≈3割, 東京-福岡の航空≈9割に合わせた
   premiumShare: 0.08,         // 基準運賃時の需要に占めるJ客の比率
   premiumFareMult: 3.0,       // J基準運賃 = Y基準運賃 × この倍率
-  elasticity: { Y: -1.2, J: -0.6 },
+  elasticity: { Y: -1.6, J: -0.7 },  // 1社あたりの自己価格弾力性(市場全体の値より大きい)
   capturableShare: 0.4,       // 自社が取り得る上限比率(既存会社は描かない代わり)
   // 見えない市場全体との便数シェア(S字): 自社シェア = f^a / (f^a + F^a)。F = 市場需要 / 1便あたり平均旅客
-  freqShare: { alpha: 1.2, avgPaxPerFlight: 140 },
+  freqShare: { alpha: 1.1, avgPaxPerFlight: 140 },
 };
 
 const L1 = coef.layer1, L3 = coef.layer3;
@@ -52,6 +52,17 @@ export function regionAirDemandOneWay(r1: string, r2: string): number {
 
 /** 基準運賃(USD片道, Yクラス)。米国内2024年の距離-運賃関係 */
 export const referenceFare = (km: number) => coef.fare.a * Math.max(km, 100) ** coef.fare.b;
+/** 地域の運賃水準係数(米国=1)。所得比のべき乗、日本の実績で較正 */
+export function fareLevel(regionId: string): number {
+  const r = regions.get(regionId); if (!r) return 1;
+  const F = coef.fare;
+  return Math.min(F.max, Math.max(F.min, (r.income / F.usIncome) ** F.incomeGamma));
+}
+/** 空港ペアの基準運賃(両端の係数の幾何平均を掛ける) */
+export function referenceFareFor(o: string, d: string): number {
+  const a = airports.get(o), b = airports.get(d); if (!a || !b) throw new Error(`未知の空港 ${o} ${d}`);
+  return referenceFare(greatCircleKm(a, b)) * Math.sqrt(fareLevel(a.region) * fareLevel(b.region));
+}
 
 /** 層3: 地域ペア内で、空港ペア(o,d)が選ばれる割合。freq(o,d) はその空港ペアの1日あたり直行便数 */
 export function airportPairShare(o: Airport, d: Airport, freq: (o: string, d: string) => number): number {
@@ -90,7 +101,7 @@ export function airportPairDemand(o: string, d: string, fares: ClassDemand, freq
   const ao = airports.get(o), ad = airports.get(d);
   if (!ao || !ad) throw new Error(`未知の空港 ${o} ${d}`);
   const base = marketPairDemand(ao, ad) * playerShare(ao, ad, freq(o, d));
-  const ref = referenceFare(greatCircleKm(ao, ad));
+  const ref = referenceFareFor(o, d);
   return {
     Y: base * (1 - ASSUMED.premiumShare) * fareMultiplier(fares.Y, ref, ASSUMED.elasticity.Y),
     J: base * ASSUMED.premiumShare * fareMultiplier(fares.J, ref * ASSUMED.premiumFareMult, ASSUMED.elasticity.J),
