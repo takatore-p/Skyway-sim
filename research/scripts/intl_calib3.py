@@ -25,6 +25,17 @@ t["fc"] = np.where(t.ORIGIN_COUNTRY == "US", t.DEST_COUNTRY, t.ORIGIN_COUNTRY)
 obs = {("US", c): v / 366 for c, v in t[~t.fc.isin(["US", "PR", "VI", "GU", "MP", "AS"])].groupby("fc").PASSENGERS.sum().items()}
 jnto = {"KR": 8817765, "CN": 6981342, "TW": 6044316, "HK": 2683391, "TH": 1148848}
 for c, v in jnto.items(): obs[("JP", c)] = v * 2 * 1.35 / 366
+# Eurostat(区間ベース、乗継含む)。米国・日本の実績がある国ペアはそちらを優先
+FIX = {"EL": "GR", "UK": "GB"}
+e = pd.read_csv(f"{D}/eurostat_pairs.csv", keep_default_na=False)
+e["c1"] = e.cc1.map(lambda c: FIX.get(c, c)); e["c2"] = e.cc2.map(lambda c: FIX.get(c, c)); e = e[e.c1 != e.c2]
+e["k"] = [tuple(sorted(x)) for x in zip(e.c1, e.c2)]
+have = {tuple(sorted(k)) for k in obs}
+n_eu = 0
+for k, v in e.groupby("k").pax.sum().items():
+    if k in have or v < 30 * 366: continue
+    obs[k] = v / 366; n_eu += 1
+print("Eurostat由来の国ペア", n_eu)
 # 予測の材料: 国ペアごとに Σ 国内モデル需要 と 需要加重の平均log距離
 groups = {c: g for c, g in R.groupby("country")}
 rows = []
@@ -35,21 +46,33 @@ for (a, c), y in obs.items():
         p, lk = latent(groups[a], f); s += p.sum(); slk += (p * lk).sum()
     rows.append((a, c, s, slk / s, y))
 df = pd.DataFrame(rows, columns=["a", "c", "base", "lk", "y"])
-X = np.c_[np.ones(len(df)), df.lk - 8]; off = np.log(df.base.values); y = df.y.values
+EU = set("AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE IS NO CH LI".split())
+cc = sorted(set(df.a) | set(df.c)); ci = {c: k for k, c in enumerate(cc)}
+CE = np.zeros((len(df), len(cc)))
+for i, r in enumerate(df.itertuples()): CE[i, ci[r.a]] += 1; CE[i, ci[r.c]] += 1
+eu = np.array([float(r.a in EU and r.c in EU) for r in df.itertuples()])
+X = np.c_[np.ones(len(df)), df.lk - 8, eu, CE]; off = np.log(df.base.values); y = df.y.values
+LAM = float(sys.argv[3]) if len(sys.argv) > 3 else 1.0
+pen = np.r_[0, 0, 0, np.full(len(cc), LAM)]
 def fit(idx):
-    b = np.zeros(2)
-    for _ in range(200):
-        mu = np.exp(off[idx] + X[idx] @ b); step = np.linalg.solve(X[idx].T @ (X[idx] * mu[:, None]), X[idx].T @ (y[idx] - mu)); b += step
-        if np.max(abs(step)) < 1e-9: break
+    b = np.zeros(X.shape[1])
+    for _ in range(300):
+        mu = np.exp(np.clip(off[idx] + X[idx] @ b, -50, 50))
+        H = X[idx].T @ (X[idx] * (mu / mu.mean())[:, None]) + np.diag(pen); g = X[idx].T @ ((y[idx] - mu) / mu.mean()) - pen * b
+        step = np.linalg.solve(H, g); b += step
+        if np.max(abs(step)) < 1e-7: break
     return b
+fold = np.random.default_rng(0).integers(0, 5, len(df)); cv = np.empty(len(y))
+for k in range(5): tr = np.where(fold != k)[0]; te = fold == k; cv[te] = np.exp(off[te] + X[te] @ fit(tr))
 b = fit(np.arange(len(y))); df["fit"] = np.exp(off + X @ b); df["mult"] = (df.y / df.fit).clip(0.1, 10)
-cv = np.array([np.exp(off[i] + X[i] @ fit(np.array([k for k in range(len(y)) if k != i]))) for i in range(len(y))])
 m = y >= 100; r = np.exp(np.abs(np.log(cv[m] / y[m])))
-print(f"国ペア {len(df)}: 一般式 exp({b[0]:.3f} + {b[1]:.3f}*(log距離-8)) | 1つ抜き検証(実績100人/日以上 {m.sum()}ペア) 誤差中央値x{np.median(r):.2f} 90%x{np.percentile(r,90):.2f}")
-for k in (1000, 3000, 8000, 12000): print(f"  一般式 {k}km: {np.exp(b[0] + b[1]*(np.log(k)-8)):.3f}")
+print(f"国ペア {len(df)}, 国 {len(cc)}, λ={LAM}: 一般式 exp({b[0]:.3f} + {b[1]:.3f}*(log距離-8) + {b[2]:.3f}*EU域内 + 国係数) | 5分割交差検証(実績100人/日以上 {m.sum()}ペア) 誤差中央値x{np.median(r):.2f} 90%x{np.percentile(r,90):.2f}")
+g = dict(zip(cc, b[3:])); top = sorted(g.items(), key=lambda kv: kv[1])
+print("国係数 低:", " ".join(f"{c}{v:+.2f}" for c, v in top[:8]), "| 高:", " ".join(f"{c}{v:+.2f}" for c, v in top[-8:]))
 show = df.sort_values("y", ascending=False).head(15)
 print(show.assign(y=show.y.round(), fit=show.fit.round(), mult=show.mult.round(2))[["a", "c", "y", "fit", "mult"]].to_string(index=False))
 pairs = {"-".join(sorted((r.a, r.c))): round(float(r.mult), 3) for r in df.itertuples() if r.y >= 30}
-json.dump(dict(const=round(b[0], 4), logKmMinus8=round(b[1], 4), pairMult=pairs,
-               note="一般式は米国・日本発着の国ペア実績で推定。pairMultは実績のある国ペアの補正倍率(0.1-10に制限)。日本人出国の行先別は不明のため一律1.35倍で近似"),
+json.dump(dict(const=round(b[0], 4), logKmMinus8=round(b[1], 4), eu=round(b[2], 4), euCountries=sorted(EU),
+               country={c: round(float(v), 3) for c, v in g.items()}, pairMult=pairs,
+               note="一般式は米国(T-100)・日本(JNTO)・欧州(Eurostat, 区間ベースで乗継を含む, 英国は2019年値)の国ペア実績で推定。pairMultは実績のある国ペアの補正倍率(0.1-10に制限)。日本人出国の行先別は不明のため一律1.35倍で近似"),
           open(f"{D}/border_coef.json", "w"), ensure_ascii=False, indent=1)

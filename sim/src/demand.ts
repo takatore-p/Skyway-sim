@@ -19,11 +19,17 @@ export const ASSUMED = {
 const L1 = coef.layer1, L3 = coef.layer3, BORDER = coef.border!;
 const lk = (km: number) => Math.log(Math.max(km, 30));
 
-/** 国境効果(国内=1)。一般式は米国・日本発着の国ペア実績で推定、実績のある国ペアは補正倍率を掛ける */
+const EU = new Set<string>(BORDER.euCountries);
+/**
+ * 国境効果(国内=1)。一般式 = exp(定数 + 距離項 + EU域内 + 両国の国係数)、米国T-100・JNTO・Eurostatの国ペア実績(1,234組)で推定。
+ * 実績のある国ペアはさらに補正倍率を掛けて実績に合わせる
+ */
 export function borderFactor(a: Region, b: Region, km: number): number {
   if (a.country === b.country) return 1;
+  const g = BORDER.country as Record<string, number>;
+  const eu = EU.has(a.country) && EU.has(b.country) ? BORDER.eu : 0;
   const mult = (BORDER.pairMult as Record<string, number>)[[a.country, b.country].sort().join("-")] ?? 1;
-  return Math.exp(BORDER.const + BORDER.logKmMinus8 * (lk(km) - 8)) * mult;
+  return Math.exp(BORDER.const + BORDER.logKmMinus8 * (lk(km) - 8) + eu + (g[a.country] ?? 0) + (g[b.country] ?? 0)) * mult;
 }
 
 /** 層1: 地域ペアの潜在需要(人/日, 往復両方向の合計)。基準運賃・鉄道なしの値 */
