@@ -15,18 +15,28 @@ def xyz(lat, lon):
     return np.c_[np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)]
 tree = cKDTree(xyz(np.array([float(a["latitude_deg"]) for a in apts]), np.array([float(a["longitude_deg"]) for a in apts])))
 chord = lambda km: 2 * np.sin(km / EARTH / 2)
-def accumulate(path, band, step):
+import shapefile
+from rasterio.features import rasterize
+from shapely.geometry import shape as _shape
+_sr = shapefile.Reader(f"{D}/ne_adm0/ne_10m_admin_0_countries.shp")
+_fi = [f[0] for f in _sr.fields[1:]].index("ISO_A2_EH")
+CODES = sorted({rec[_fi] for rec in _sr.records()}); CID = {c: k + 1 for k, c in enumerate(CODES)}
+SHAPES = [(_shape(s_.__geo_interface__), CID[rec[_fi]]) for s_, rec in zip(_sr.shapes(), _sr.records())]
+apt_cc = np.array([CID.get(a["iso_country"], 0) for a in apts])
+def accumulate(path, band, step):  # 国境マスク: 割当先空港と同じ国のセルのみ数える(国名不明セルは許容)
     tot = np.zeros((len(apts), len(RADII)))
     with rasterio.open(path) as src:
         T, H, W = src.transform, src.height, src.width
         for r0 in range(0, H, step):
             a = src.read(band, window=Window(0, r0, W, min(step, H - r0)))
+            cmask = rasterize(SHAPES, out_shape=a.shape, transform=src.window_transform(Window(0, r0, W, a.shape[0])), fill=0, dtype="int32")
             rr, cc = np.nonzero(np.isfinite(a) & (a > 0))
             if not len(rr): continue
             v = a[rr, cc].astype(float)
             lat = T.f + (r0 + rr + .5) * T.e; lon = T.c + (cc + .5) * T.a
             d, i = tree.query(xyz(lat, lon), distance_upper_bound=chord(max(RADII)))
             ok = np.isfinite(d)
+            cell_cc = cmask[rr, cc]; ok &= (cell_cc == 0) | (cell_cc == apt_cc[np.minimum(i, len(apts) - 1)])
             for k, R in enumerate(RADII):
                 m = ok & (d <= chord(R)); np.add.at(tot[:, k], i[m], v[m])
     return tot

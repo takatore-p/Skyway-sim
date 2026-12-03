@@ -31,6 +31,23 @@ P = np.sort(np.c_[np.log(a["pop"].values), np.log(b["pop"].values)], axis=1)
 base = [np.ones(len(y)), P[:, 0], P[:, 1], np.log(a.gdp.values / a["pop"].values * b.gdp.values / b["pop"].values), lk, (lk - 7) ** 2,
         np.maximum(0, np.log(600) - lk)]
 specs = {"層1のみ": base, "+海越え×短距離(層2)": base + [water * np.maximum(0, np.log(1500) - lk)]}
+feat = pd.read_csv(f"{D}/airport_features.csv").drop_duplicates("iata").set_index("iata")
+ma["iso"] = np.log1p(ma.iata.map(feat.tt1m).fillna(0) / 60); ma["ring"] = np.log1p(ma.iata.map(feat.ring).fillna(0))
+rf = ma.groupby("mkt")[["iso", "ring"]].mean().reindex(rg.index)  # 地域の代表(中心市場)の値
+fa, fb = rf.iloc[i][ok_ := np.ones(len(i), bool)] if False else rf.iloc[i], rf.iloc[j]
+iso_s = fa.iso.values + fb.iso.values; ring_s = fa.ring.values + fb.ring.values
+inc_a = np.log(a.gdp.values / a["pop"].values); inc_b = np.log(b.gdp.values / b["pop"].values)
+specs["+孤立度+周辺人口"] = specs["+海越え×短距離(層2)"] + [iso_s, ring_s]
+import os
+if os.path.exists(f"{D}/airport_hotels.csv"):
+    ht = pd.read_csv(f"{D}/airport_hotels.csv").dropna().drop_duplicates("iata").set_index("iata").hotels50
+    ma["hot"] = ma.iata.map(ht)
+    hm = ma.groupby("mkt").hot.max().reindex(rg.index).fillna(0)
+    hpc = np.log1p(hm.values) - np.log(rg["pop"].values / 1e6)  # 人口100万あたりホテル件数(対数)
+    hot_s = hpc[i] + hpc[j]
+    specs["+ホテル密度"] = specs["+海越え×短距離(層2)"] + [hot_s]
+    specs["+ホテル密度+孤立度"] = specs["+ホテル密度"] + [iso_s, ring_s]
+specs["+孤立度×短距離"] = specs["+孤立度+周辺人口"] + [iso_s * np.maximum(0, np.log(1500) - lk)]
 def ppml(X, y):
     b = np.zeros(X.shape[1]); b[0] = np.log(y.mean())
     for _ in range(200):
@@ -47,7 +64,7 @@ for name, cols in specs.items():
     for lo, hi in ((10, 100), (100, 1e9)):
         m = (y >= lo) & (y < hi); r = np.exp(abs(np.log(pred[m] / y[m])))
         print(f"   実績{lo}-{hi:.0g}人/日 {m.sum()}ペア: 誤差中央値x{np.median(r):.2f} 90%x{np.percentile(r,90):.2f}")
-    if name != "層1のみ":
+    if name == "+海越え×短距離(層2)":
         res = pd.DataFrame(dict(a=a.index, b=b.index, km=km.round(), y=y.round(1), pred=pred.round(1))); res["ratio"] = (res.y / res.pred).round(2)
         res.to_csv(f"{D}/layer12_resid.csv", index=False)
 # 都市魅力度(地域固定効果)を加えた場合の上限精度。i<j の両側に同じ地域ダミー(無向なので和)
@@ -63,4 +80,7 @@ if len(sys.argv) > 3:
     bf = ppml(X, y); fe = pd.Series(np.r_[0, bf[6:]], index=rg.index)
     resid_pop = fe - np.polyfit(np.log(rg["pop"]), fe, 1)[0] * np.log(rg["pop"])
     ma2 = ma.groupby("mkt").iata.first()
+    big = pd.DataFrame(dict(fe=resid_pop, pop=rg["pop"], apt=[ma2.get(k) for k in rg.index]))
+    big.to_csv(f"{D}/region_fe.csv"); b2 = big[big["pop"] > 1.5e6].sort_values("fe")
+    print("   大都市圏(150万人超)の魅力度:", " ".join(f"{r.apt}:{r.fe:+.2f}" for r in b2.itertuples()))
     s = resid_pop.sort_values(); print("   魅力度(人口で説明できない分) 上位:", [ma2.get(k) for k in s.index[-10:]][::-1]); print("   下位:", [ma2.get(k) for k in s.index[:10]])
