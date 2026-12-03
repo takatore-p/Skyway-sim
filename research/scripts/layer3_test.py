@@ -38,10 +38,11 @@ for g, tot in G.items():
     for x in A:
         for y_ in B:
             k = (min(x, y_), max(x, y_))
-            rows.append((g, x, y_, obs.get(k, 0.0), freq.get(k, 0.0), seats.get(x, 0), seats.get(y_, 0), cat.pop50.get(x, 1), cat.pop50.get(y_, 1)))
-df = pd.DataFrame(rows, columns=["g", "a", "b", "y", "freq", "sa", "sb", "pa", "pb"])
-X = np.c_[np.log1p(df.freq), np.log(df.sa) + np.log(df.sb), np.log1p(df.pa) + np.log1p(df.pb)]
-names = ["log(1+直行便/日)", "log座席(両端和)", "log後背人口(両端和)"]
+            rows.append((g, x, y_, obs.get(k, 0.0), freq.get(k, 0.0), seats.get(x, 0), seats.get(y_, 0), cat.pop50.get(x, 1), cat.pop50.get(y_, 1),
+                         (cat.type.get(x) == "large_airport") + (cat.type.get(y_) == "large_airport")))
+df = pd.DataFrame(rows, columns=["g", "a", "b", "y", "freq", "sa", "sb", "pa", "pb", "large"])
+X = np.c_[np.log1p(df.freq), np.log(df.sa) + np.log(df.sb), np.log1p(df.pa) + np.log1p(df.pb), df.large]
+names = ["log(1+直行便/日)", "log座席(両端和)", "log後背人口(両端和)", "大規模空港数"]
 COLS = [int(c) for c in sys.argv[3].split(",")] if len(sys.argv) > 3 else [0, 1, 2]
 X = X[:, COLS]; names = [names[c] for c in COLS]
 gi = pd.factorize(df.g)[0]; ng = gi.max() + 1; y = df.y.values

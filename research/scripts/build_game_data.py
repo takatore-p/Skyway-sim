@@ -31,6 +31,7 @@ airports = [dict(iata=k, name=r["name"], country=r.country, type=r.type, lat=rou
 json.dump(dict(source="GHSL2025, Kummu GDP2024, OurAirports, Nelson2019, Wikidata, NaturalEarth", regions=regions, airports=airports),
           open(f"{OUT}/world.json", "w"), ensure_ascii=False, separators=(",", ":"))
 coef = dict(layer1=json.load(open(f"{D}/layer1_coef.json")), layer3=dict(logFreq=1.462, logPopSum=0.954),
+            layer3Market=dict(logPopSum=1.084, largeAirport=1.913, note="layer3_test.py 列2,3: 交差検証 中央値x1.61"),
             fare=dict(a=11.44, b=0.398, note="USD片道, DB1B 2024 米国内(旅客加重), fare=a*km^b"))
 json.dump(coef, open(f"{OUT}/coef.json", "w"), ensure_ascii=False, indent=1)
 print(f"地域 {len(regions)} / 空港 {len(airports)} / ホテル実測の地域 {int((~R.hotelsImputed).sum())}")

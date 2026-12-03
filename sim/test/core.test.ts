@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AIRCRAFT, seatsOf } from "../src/aircraft";
-import { airportPairDemand, referenceFare } from "../src/demand";
+import { ASSUMED, airportPairDemand, marketFreq, playerShare, referenceFare } from "../src/demand";
 import { isSlotTier, payloadLimitKg, slotPricing, totalCost } from "../src/economics";
 import { MIN_PER_DAY, Simulation, reputationTarget } from "../src/sim";
 import { airports, greatCircleKm } from "../src/world";
@@ -26,7 +26,7 @@ describe("重量・航続距離", () => {
 describe("需要", () => {
   const ref = referenceFare(km("HND", "CTS"));
   it("運賃を上げると需要が減る", () => {
-    const f = () => 0;
+    const f = () => 4;
     expect(airportPairDemand("HND", "CTS", { Y: ref * 1.5, J: ref * 3 }, f).Y).toBeLessThan(airportPairDemand("HND", "CTS", { Y: ref, J: ref * 3 }, f).Y);
   });
   it("直行便を増やすとその空港ペアのシェアが上がる", () => {
@@ -95,5 +95,17 @@ describe("釣り合いの仕組み", () => {
     s.addRoute({ id: "R", o: "HND", d: "CTS", planeId: "P1", roundTrips: 3, firstDepMin: 0, fares: { Y: referenceFare(km("HND", "CTS")) * 2.5 } });
     s.advanceTo(60 * MIN_PER_DAY);
     expect(s.reputation.get("R")!).toBeLessThan(0.6);
+  });
+});
+
+describe("便数シェア", () => {
+  const o = airports.get("HND")!, d = airports.get("CTS")!;
+  it("便数が少ないと取り分は小さく、増便でS字に増え、上限比率で頭打ち", () => {
+    expect(playerShare(o, d, 0)).toBe(0);
+    expect(playerShare(o, d, 2)).toBeLessThan(2 / marketFreq(o, d));
+    const F = marketFreq(o, d);
+    expect(playerShare(o, d, 4)).toBeLessThan(4 / (4 + F));  // alpha>1: 少便数は便数比より不利
+    expect(playerShare(o, d, 20)).toBeGreaterThan(playerShare(o, d, 10));
+    expect(playerShare(o, d, 10000)).toBe(ASSUMED.capturableShare);
   });
 });

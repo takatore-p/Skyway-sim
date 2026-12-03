@@ -16,6 +16,11 @@
   "logFreq": 1.462,
   "logPopSum": 0.954
  },
+ "layer3Market": {
+  "logPopSum": 1.084,
+  "largeAirport": 1.913,
+  "note": "layer3_test.py 列2,3: 交差検証 中央値x1.61"
+ },
  "fare": {
   "a": 11.44,
   "b": 0.398,

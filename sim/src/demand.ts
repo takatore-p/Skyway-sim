@@ -8,7 +8,9 @@ export const ASSUMED = {
   premiumShare: 0.08,         // 基準運賃時の需要に占めるJ客の比率
   premiumFareMult: 3.0,       // J基準運賃 = Y基準運賃 × この倍率
   elasticity: { Y: -1.2, J: -0.6 },
-  capturableShare: 0.4,       // 市場全体のうち自社が取り得る比率(既存会社は描かない代わり)
+  capturableShare: 0.4,       // 自社が取り得る上限比率(既存会社は描かない代わり)
+  // 見えない市場全体との便数シェア(S字): 自社シェア = f^a / (f^a + F^a)。F = 市場需要 / 1便あたり平均旅客
+  freqShare: { alpha: 1.2, avgPaxPerFlight: 140 },
 };
 
 const L1 = coef.layer1, L3 = coef.layer3;
@@ -60,6 +62,25 @@ export function airportPairShare(o: Airport, d: Airport, freq: (o: string, d: st
   return sum > 0 ? u(o, d) / sum : 0;
 }
 
+/** 空港ペアの市場全体の需要(人/日, 片方向, 基準運賃)。空港選択は後背地人口と大規模空港かどうかで配分(自社便数で市場が膨らまないように) */
+export function marketPairDemand(o: Airport, d: Airport): number {
+  const M = coef.layer3Market;
+  const A = airportsByRegion.get(o.region) ?? [], B = airportsByRegion.get(d.region) ?? [];
+  const u = (x: Airport, y: Airport) => Math.exp(M.logPopSum * (Math.log1p(x.pop) + Math.log1p(y.pop))
+    + M.largeAirport * (Number(x.type === "large_airport") + Number(y.type === "large_airport")));
+  let sum = 0;
+  for (const x of A) for (const y of B) sum += u(x, y);
+  return sum > 0 ? regionAirDemandOneWay(o.region, d.region) * u(o, d) / sum : 0;
+}
+/** 見えない市場の便数(片方向/日) */
+export const marketFreq = (o: Airport, d: Airport) => Math.max(1, marketPairDemand(o, d) / ASSUMED.freqShare.avgPaxPerFlight);
+/** 自社の取り分 = min(上限比率, 便数シェアのS字) */
+export function playerShare(o: Airport, d: Airport, f: number): number {
+  if (f <= 0) return 0;
+  const a = ASSUMED.freqShare.alpha, F = marketFreq(o, d);
+  return Math.min(ASSUMED.capturableShare, f ** a / (f ** a + F ** a));
+}
+
 /** 運賃弾力性による需要倍率 */
 export const fareMultiplier = (fare: number, ref: number, e: number) => (Math.max(fare, 1) / ref) ** e;
 
@@ -68,7 +89,7 @@ export interface ClassDemand { Y: number; J: number }
 export function airportPairDemand(o: string, d: string, fares: ClassDemand, freq: (o: string, d: string) => number): ClassDemand {
   const ao = airports.get(o), ad = airports.get(d);
   if (!ao || !ad) throw new Error(`未知の空港 ${o} ${d}`);
-  const base = regionAirDemandOneWay(ao.region, ad.region) * airportPairShare(ao, ad, freq) * ASSUMED.capturableShare;
+  const base = marketPairDemand(ao, ad) * playerShare(ao, ad, freq(o, d));
   const ref = referenceFare(greatCircleKm(ao, ad));
   return {
     Y: base * (1 - ASSUMED.premiumShare) * fareMultiplier(fares.Y, ref, ASSUMED.elasticity.Y),
