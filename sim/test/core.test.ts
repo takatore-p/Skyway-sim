@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AIRCRAFT, seatsOf } from "../src/aircraft";
 import { airportPairDemand, referenceFare } from "../src/demand";
-import { payloadLimitKg, totalCost } from "../src/economics";
+import { isSlotTier, payloadLimitKg, slotPricing, totalCost } from "../src/economics";
 import { MIN_PER_DAY, Simulation } from "../src/sim";
 import { airports, greatCircleKm } from "../src/world";
 
@@ -39,6 +39,7 @@ describe("シミュレーション", () => {
   const make = () => {
     const s = new Simulation(1e7);
     s.addPlane("P1", "A20N", narrow, "HND");
+    s.setSlots("HND", 10); s.setSlots("CTS", 10);
     s.addRoute({ id: "R", o: "HND", d: "CTS", planeId: "P1", roundTrips: 3, firstDepMin: 0 });
     return s;
   };
@@ -49,10 +50,34 @@ describe("シミュレーション", () => {
     const s = make(); s.advanceTo(3 * MIN_PER_DAY - 1);
     expect(s.log.length).toBe(18);
     expect(s.log.every((f, i) => i === 0 || f.depMin >= s.log[i - 1].depMin)).toBe(true);
-    const net = s.log.reduce((x, f) => x + f.revenue - totalCost(f.cost), 0) - s.fixedCostLog.reduce((x, l) => x + l.lease, 0);
+    const net = s.log.reduce((x, f) => x + f.revenue - totalCost(f.cost), 0) - s.fixedCostLog.reduce((x, l) => x + l.lease + l.slots, 0)
+      - s.slotChangeLog.reduce((x, c) => x + c.fee, 0);
     expect(s.cash).toBeCloseTo(1e7 + net, 3);
   });
   it("step() は speed に応じてゲーム時間を進める", () => {
     const s = make(); s.speed = 3600; s.step(1000); expect(s.now).toBeCloseTo(60);
+  });
+});
+
+describe("発着枠", () => {
+  const make = () => { const s = new Simulation(1e7); s.addPlane("P1", "A20N", narrow, "HND"); return s; };
+  it("選べる枠数は 10..60,80,100,以降50刻み", () => {
+    expect([10, 60, 80, 100, 150, 300].every(isSlotTier)).toBe(true);
+    expect([5, 70, 90, 120, 175].some(isSlotTier)).toBe(false);
+  });
+  it("枠が足りない路線は開設できない", () => {
+    const s = make(); s.setSlots("HND", 10);
+    expect(() => s.addRoute({ id: "R", o: "HND", d: "CTS", planeId: "P1", roundTrips: 3, firstDepMin: 0 })).toThrow(/CTS: 発着枠不足/);
+  });
+  it("変更1回ごとに手数料、使用中の枠は売却できない", () => {
+    const s = make(); s.setSlots("HND", 20); s.setSlots("CTS", 20);
+    expect(s.cash).toBe(1e7 - slotPricing(airports.get("HND")!.pop).changeFeeUsd - slotPricing(airports.get("CTS")!.pop).changeFeeUsd);
+    s.addRoute({ id: "R", o: "HND", d: "CTS", planeId: "P1", roundTrips: 5, firstDepMin: 0 });
+    expect(() => s.setSlots("HND", 0)).toThrow(/下回る/);
+    const before = s.cash; s.setSlots("HND", 20); expect(s.cash).toBe(before);
+  });
+  it("保有枠には使っていなくても日割り固定費がかかる", () => {
+    const s = make(); s.setSlots("HND", 50); s.advanceTo(1);
+    expect(s.fixedCostLog[0].slots).toBe(50 * slotPricing(airports.get("HND")!.pop).usdPerSlotDay);
   });
 });

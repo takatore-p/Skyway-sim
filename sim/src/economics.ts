@@ -32,3 +32,20 @@ export function payloadLimitKg(t: AircraftType, km: number): number {
   if (fuel > t.maxFuelKg) return -1;
   return t.mtowKg - t.oewKg - fuel;
 }
+
+// ---- 発着枠 ----
+/** 保有できる枠数: 10,20,30,40,50,60,80,100, 以降50刻み */
+export function isSlotTier(n: number): boolean {
+  return [0, 10, 20, 30, 40, 50, 60, 80, 100].includes(n) || (n > 100 && n % 50 === 0);
+}
+export const slotTiersUpTo = (max: number) => {
+  const out = [0, 10, 20, 30, 40, 50, 60, 80, 100];
+  for (let n = 150; n <= max; n += 50) out.push(n);
+  return out.filter((n) => n <= max);
+};
+/** 空港規模(後背地人口)別の単価(概算・調整前提)。1枠=1日1回の発着 */
+export function slotPricing(airportPop: number) {
+  if (airportPop >= 10_000_000) return { usdPerSlotDay: 600, changeFeeUsd: 50_000 };
+  if (airportPop >= 2_000_000) return { usdPerSlotDay: 400, changeFeeUsd: 20_000 };
+  return { usdPerSlotDay: 250, changeFeeUsd: 5_000 };
+}

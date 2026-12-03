@@ -1,6 +1,6 @@
 import { AIRCRAFT, AircraftType, CabinConfig, Seats, blockHours, seatsOf } from "./aircraft";
 import { ClassDemand, airportPairDemand, referenceFare } from "./demand";
-import { FlightCost, PRICES, flightCost, payloadLimitKg, totalCost } from "./economics";
+import { FlightCost, PRICES, flightCost, isSlotTier, payloadLimitKg, slotPricing, totalCost } from "./economics";
 import { airports, greatCircleKm, pairKey } from "./world";
 
 export const MIN_PER_DAY = 1440;
@@ -48,7 +48,9 @@ export class Simulation {
   planes = new Map<string, Plane>();
   routes = new Map<string, Route>();
   log: FlightRecord[] = [];
-  fixedCostLog: { day: number; lease: number }[] = [];
+  fixedCostLog: { day: number; lease: number; slots: number }[] = [];
+  slots = new Map<string, number>();   // 空港ごとの保有枠数
+  slotChangeLog: { min: number; iata: string; from: number; to: number; fee: number }[] = [];
   private q = new EventQueue();
 
   constructor(startCash: number) {
@@ -61,6 +63,25 @@ export class Simulation {
     this.planes.set(id, { id, type, cabin, seats: seatsOf(type, cabin), location: base, busyUntil: 0 });
   }
 
+  /** 空港での1日あたり使用枠数(自社路線の発着回数合計) */
+  slotUsage(iata: string, except?: string) {
+    let n = 0;
+    for (const r of this.routes.values()) if (r.id !== except && (r.o === iata || r.d === iata)) n += 2 * r.roundTrips;
+    return n;
+  }
+
+  /** 保有枠数を変更。変更1回ごとに規模別の手数料。使用中の枠を下回る売却は不可 */
+  setSlots(iata: string, n: number) {
+    const a = airports.get(iata); if (!a) throw new Error(`未知の空港 ${iata}`);
+    if (!isSlotTier(n)) throw new Error(`枠数 ${n} は選べない(10,20,30,40,50,60,80,100,以降50刻み)`);
+    const cur = this.slots.get(iata) ?? 0;
+    if (n === cur) return;
+    if (n < this.slotUsage(iata)) throw new Error(`${iata}: 使用中 ${this.slotUsage(iata)}枠を下回る`);
+    const fee = slotPricing(a.pop).changeFeeUsd;
+    this.cash -= fee; this.slots.set(iata, n);
+    this.slotChangeLog.push({ min: this.now, iata, from: cur, to: n, fee });
+  }
+
   /** 路線追加。1日の回転が24時間に収まるか、航続距離内かを検証 */
   addRoute(r: Omit<Route, "fares"> & { fares?: Partial<ClassDemand> }) {
     const p = this.planes.get(r.planeId); if (!p) throw new Error(`未知の機材ID ${r.planeId}`);
@@ -68,6 +89,10 @@ export class Simulation {
     if (payloadLimitKg(p.type, km) < 0) throw new Error(`${p.type.code} は ${r.o}-${r.d} (${Math.round(km)}km) を飛べない`);
     const cycle = 2 * (blockHours(p.type, km) * 60 + p.type.minTurnMin);
     if (cycle * r.roundTrips > MIN_PER_DAY) throw new Error(`1日${r.roundTrips}往復は回転不能 (1往復${Math.round(cycle)}分)`);
+    for (const x of [r.o, r.d]) {
+      const need = this.slotUsage(x, r.id) + 2 * r.roundTrips, have = this.slots.get(x) ?? 0;
+      if (need > have) throw new Error(`${x}: 発着枠不足 (必要${need} / 保有${have})`);
+    }
     const ref = referenceFare(km);
     const route: Route = { ...r, fares: { Y: r.fares?.Y ?? ref, J: r.fares?.J ?? ref * 3 } };
     this.routes.set(r.id, route);
@@ -97,7 +122,9 @@ export class Simulation {
     const t0 = day * MIN_PER_DAY;
     let lease = 0;
     for (const p of this.planes.values()) lease += p.type.leaseUsdPerMonth * 12 / 365;
-    this.cash -= lease; this.fixedCostLog.push({ day, lease });
+    let slots = 0;
+    for (const [iata, n] of this.slots) slots += n * slotPricing(airports.get(iata)!.pop).usdPerSlotDay;
+    this.cash -= lease + slots; this.fixedCostLog.push({ day, lease, slots });
     for (const r of this.routes.values()) {
       const p = this.planes.get(r.planeId)!; const km = this.km(r.o, r.d);
       const legMin = blockHours(p.type, km) * 60 + p.type.minTurnMin;

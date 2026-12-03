@@ -21,6 +21,7 @@ sim.addPlane("JA01", "A20N", narrow, "HND");
 sim.addPlane("JA02", "A20N", narrow, "HND");
 sim.addPlane("JA03", "B789", wide, "HND");
 sim.addPlane("JA04", "DH8D", { sections: [{ cls: "Y", rows: 19, pitchIn: 31 }] }, "ITM");
+for (const [a, n] of [["HND", 40], ["CTS", 10], ["ITM", 20], ["OKA", 10], ["KOJ", 10]] as const) sim.setSlots(a, n);
 sim.addRoute({ id: "R1", o: "HND", d: "CTS", planeId: "JA01", roundTrips: 4, firstDepMin: 0 });
 sim.addRoute({ id: "R2", o: "HND", d: "ITM", planeId: "JA02", roundTrips: 5, firstDepMin: 0 });
 sim.addRoute({ id: "R3", o: "HND", d: "OKA", planeId: "JA03", roundTrips: 2, firstDepMin: 0 });
@@ -37,5 +38,6 @@ for (const r of sim.routes.values()) {
   const spill = f.reduce((s, x) => s + x.spilled, 0);
   console.log(`${r.id} ${r.o}-${r.d} 便${f.length} 搭乗率${(100 * pax / seats).toFixed(0)}% 取りこぼし${fmt(spill)}人 運賃Y$${fmt(r.fares.Y)} 収入$${fmt(rev)} 変動費$${fmt(cost)} 便利益$${fmt(rev - cost)}`);
 }
-const lease = sim.fixedCostLog.reduce((s, x) => s + x.lease, 0);
-console.log(`リース料 $${fmt(lease)} / 期末現金 $${fmt(sim.cash)} (開始 $50,000,000)`);
+const lease = sim.fixedCostLog.reduce((s, x) => s + x.lease, 0), slots = sim.fixedCostLog.reduce((s, x) => s + x.slots, 0);
+const fees = sim.slotChangeLog.reduce((s, x) => s + x.fee, 0);
+console.log(`リース料 $${fmt(lease)} / 発着枠固定費 $${fmt(slots)} / 枠変更手数料 $${fmt(fees)} / 期末現金 $${fmt(sim.cash)} (開始 $50,000,000)`);
