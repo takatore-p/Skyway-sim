@@ -8,3 +8,5 @@ curl -s -o cbsa.csv https://www2.census.gov/programs-surveys/popest/datasets/202
 curl -s -o ghs.zip https://jeodpp.jrc.ec.europa.eu/ftp/jrc-opendata/GHSL/GHS_POP_GLOBE_R2023A/GHS_POP_E2025_GLOBE_R2023A_4326_30ss/V1-0/GHS_POP_E2025_GLOBE_R2023A_4326_30ss_V1_0.zip && unzip -oq ghs.zip && rm ghs.zip
 curl -sL -o gdp_5arcmin.tif "https://zenodo.org/records/18429133/files/rast_gdpTot_1990_2024_5arcmin.tif?download=1"
 for q in 1 2 3 4; do curl -s -o db1b_2024_$q.zip "https://transtats.bts.gov/PREZIP/Origin_and_Destination_Survey_DB1BMarket_2024_$q.zip"; done
+# ブラジル ANAC 区間統計(2021年以降, 約220MB) → scripts/anac_pairs.py で集計
+mkdir -p data/anac && curl -s -C - -o data/anac/de21.json "https://sistemas.anac.gov.br/dadosabertos/Voos%20e%20opera%C3%A7%C3%B5es%20a%C3%A9reas/Dados%20Estat%C3%ADsticos%20do%20Transporte%20A%C3%A9reo/Dados_Estatisticos_2021_a_2030.json"

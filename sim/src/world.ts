@@ -31,3 +31,4 @@ export function greatCircleKm(a: { lat: number; lon: number }, b: { lat: number;
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLon / 2) ** 2;
   return 6371 * 2 * Math.asin(Math.sqrt(h));
 }
+

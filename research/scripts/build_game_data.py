@@ -52,3 +52,9 @@ coef = dict(layer1=json.load(open(f"{D}/layer1_coef.json")), layer3=dict(logFreq
                       calib="地域係数=(所得/米国平均)^gamma。gammaはANA 2024年度国内線(22.3円/人キロ, 平均約760km, 152円/USD)が米国曲線の0.69倍になるよう決定"))
 json.dump(coef, open(f"{OUT}/coef.json", "w"), ensure_ascii=False, indent=1)
 print(f"地域 {len(regions)} / 空港 {len(airports)} / ホテル実測の地域 {int((~R.hotelsImputed).sum())}")
+
+# 国内線の国別補正
+import os as _os
+dc = json.load(open(f"{D}/domestic_coef.json")) if _os.path.exists(f"{D}/domestic_coef.json") else dict(country={})
+json.dump(dc, open(f"{OUT}/domestic.json", "w"), ensure_ascii=False, indent=1)
+print("国内係数", len(dc["country"]))

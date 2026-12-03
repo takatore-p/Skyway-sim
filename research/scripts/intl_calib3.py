@@ -36,6 +36,16 @@ for k, v in e.groupby("k").pax.sum().items():
     if k in have or v < 30 * 366: continue
     obs[k] = v / 366; n_eu += 1
 print("Eurostat由来の国ペア", n_eu)
+# ANAC(ブラジル発着の国際区間, 2025年)。既存の実績が無い国ペアのみ
+icc = pd.read_csv(f"{D}/airports.csv", keep_default_na=False, usecols=["iata_code", "iso_country"]).drop_duplicates("iata_code").set_index("iata_code").iso_country
+an = pd.read_csv(f"{D}/anac_pairs.csv", keep_default_na=False); an = an[an.nature == "INTERNACIONAL"]
+an["c1"], an["c2"] = an.a.map(icc), an.b.map(icc); an = an[(an.c1 != an.c2) & an.c1.ne("") & an.c2.ne("")]
+have = {tuple(sorted(k)) for k in obs}; n_br = 0
+an["k"] = [tuple(sorted(x)) for x in zip(an.c1, an.c2)]
+for k, v in an.groupby("k").pax.sum().items():
+    if k in have or v < 30 * 365: continue
+    obs[k] = v / 365; n_br += 1
+print("ANAC由来の国ペア", n_br)
 # 予測の材料: 国ペアごとに Σ 国内モデル需要 と 需要加重の平均log距離
 groups = {c: g for c, g in R.groupby("country")}
 rows = []
@@ -74,5 +84,5 @@ print(show.assign(y=show.y.round(), fit=show.fit.round(), mult=show.mult.round(2
 pairs = {"-".join(sorted((r.a, r.c))): round(float(r.mult), 3) for r in df.itertuples() if r.y >= 30}
 json.dump(dict(const=round(b[0], 4), logKmMinus8=round(b[1], 4), eu=round(b[2], 4), euCountries=sorted(EU),
                country={c: round(float(v), 3) for c, v in g.items()}, pairMult=pairs,
-               note="一般式は米国(T-100)・日本(JNTO)・欧州(Eurostat, 区間ベースで乗継を含む, 英国は2019年値)の国ペア実績で推定。pairMultは実績のある国ペアの補正倍率(0.1-10に制限)。日本人出国の行先別は不明のため一律1.35倍で近似"),
+               note="一般式は米国(T-100)・日本(JNTO)・欧州(Eurostat, 区間ベースで乗継を含む, 英国は2019年値)・ブラジル(ANAC 2025, 区間ベース)の国ペア実績で推定。pairMultは実績のある国ペアの補正倍率(0.1-10に制限)。日本人出国の行先別は不明のため一律1.35倍で近似"),
           open(f"{D}/border_coef.json", "w"), ensure_ascii=False, indent=1)
