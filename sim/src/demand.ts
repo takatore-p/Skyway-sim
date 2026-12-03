@@ -19,11 +19,11 @@ export const ASSUMED = {
 const L1 = coef.layer1, L3 = coef.layer3, BORDER = coef.border!;
 const lk = (km: number) => Math.log(Math.max(km, 30));
 
-/** 国境効果(国内=1)。米国発着国際線2024年の実績で推定 */
+/** 国境効果(国内=1)。一般式は米国・日本発着の国ペア実績で推定、実績のある国ペアは補正倍率を掛ける */
 export function borderFactor(a: Region, b: Region, km: number): number {
   if (a.country === b.country) return 1;
-  const neighbor = a.landmass === b.landmass && km < 1500 ? 1 : 0;  // 陸続きの近隣国
-  return Math.exp(BORDER.const + BORDER.logKmMinus8 * (lk(km) - 8) + BORDER.neighbor * neighbor);
+  const mult = (BORDER.pairMult as Record<string, number>)[[a.country, b.country].sort().join("-")] ?? 1;
+  return Math.exp(BORDER.const + BORDER.logKmMinus8 * (lk(km) - 8)) * mult;
 }
 
 /** 層1: 地域ペアの潜在需要(人/日, 往復両方向の合計)。基準運賃・鉄道なしの値 */

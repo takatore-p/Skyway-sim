@@ -8,11 +8,11 @@ const narrow = { sections: [{ cls: "J" as const, rows: 2, pitchIn: 38 }, { cls: 
 const A = (x: string) => airports.get(x)!;
 
 describe("国際線・実路線", () => {
-  it("国際線は国内より需要倍率が小さく、遠いほど小さい", () => {
-    const tyo = regions.get(A("HND").region)!, sel = regions.get(A("ICN").region)!, lon = regions.get(A("LHR").region)!;
+  it("国際線は国内より需要倍率が小さく、実績のある国ペアは補正倍率が掛かる", () => {
+    const tyo = regions.get(A("HND").region)!, sel = regions.get(A("ICN").region)!, hkg = regions.get(A("HKG").region)!, lon = regions.get(A("LHR").region)!;
     expect(borderFactor(tyo, tyo, 500)).toBe(1);
     expect(borderFactor(tyo, sel, 1200)).toBeLessThan(0.5);
-    expect(borderFactor(tyo, lon, 9500)).toBeLessThan(borderFactor(tyo, sel, 1200));
+    expect(borderFactor(tyo, hkg, 2900)).toBeGreaterThan(borderFactor(tyo, lon, 2900) * 2);  // JP-HKは実績で上方補正、JP-GBは実績なし
   });
   it("実路線の無いペアは見えない競合が少ない", () => {
     expect(hasRealRoute("HND", "CTS")).toBe(true);
