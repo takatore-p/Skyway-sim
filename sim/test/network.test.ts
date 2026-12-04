@@ -79,3 +79,22 @@ describe("UI用の操作", () => {
     expect(Math.min(...s.log.map((f) => f.day))).toBeGreaterThanOrEqual(10 - 3);
   });
 });
+
+describe("セーブ・ロード", () => {
+  it("途中で保存して復元しても、その後の結果が同じになる", () => {
+    const mk = () => {
+      const s = new Simulation(1e8);
+      s.addPlane("P1", "A20N", narrow, "HND"); s.addPlane("P2", "A20N", narrow, "HND");
+      for (const a of ["HND", "CTS", "FUK"]) s.setSlots(a, 20);
+      s.addRoute({ id: "R1", o: "HND", d: "CTS", planeId: "P1", roundTrips: 4, firstDepMin: 0 });
+      s.addRoute({ id: "R2", o: "HND", d: "FUK", planeId: "P2", roundTrips: 3, firstDepMin: 120 });
+      return s;
+    };
+    const a = mk(); a.advanceTo(10.4 * MIN_PER_DAY);
+    const b = Simulation.fromSave(JSON.parse(JSON.stringify(a.toSave())));
+    a.advanceTo(20 * MIN_PER_DAY); b.advanceTo(20 * MIN_PER_DAY);
+    expect(b.cash).toBeCloseTo(a.cash, 2);
+    expect(b.reputation.get("R1")).toBeCloseTo(a.reputation.get("R1")!, 9);
+    expect(JSON.stringify(a.toSave()).length).toBeLessThan(200_000);
+  });
+});

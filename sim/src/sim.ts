@@ -81,7 +81,9 @@ export class Simulation {
   slots = new Map<string, number>();   // 空港ごとの保有枠数
   slotChangeLog: { min: number; iata: string; from: number; to: number; fee: number }[] = [];
   private nextDay = 0;          // まだ始まっていない最初の日(路線はこの日から運航)
-  keepDays = Infinity;          // 運航記録を残す日数(ブラウザでは有限にしてメモリを抑える)
+  keepDays = Infinity;
+  daily = new Map<number, { rev: number; cost: number; fixed: number }>();  // 日次の収支(直近120日)
+  private addDaily(day: number, k: "rev" | "cost" | "fixed", v: number) { const d = this.daily.get(day) ?? { rev: 0, cost: 0, fixed: 0 }; d[k] += v; this.daily.set(day, d); }          // 運航記録を残す日数(ブラウザでは有限にしてメモリを抑える)
   private q = new EventQueue();
 
   constructor(startCash: number) {
@@ -109,7 +111,7 @@ export class Simulation {
     if (n === cur) return;
     if (n < this.slotUsage(iata)) throw new Error(`${iata}: 使用中 ${this.slotUsage(iata)}枠を下回る`);
     const fee = slotPricing(a.pop).changeFeeUsd;
-    this.cash -= fee; this.slots.set(iata, n);
+    this.cash -= fee; this.slots.set(iata, n); this.addDaily(Math.floor(this.now / MIN_PER_DAY), "fixed", fee);
     this.slotChangeLog.push({ min: this.now, iata, from: cur, to: n, fee });
   }
 
@@ -189,35 +191,65 @@ export class Simulation {
     for (const p of this.planes.values()) lease += p.type.leaseUsdPerMonth * 12 / 365;
     let slots = 0;
     for (const [iata, n] of this.slots) slots += n * slotPricing(airports.get(iata)!.pop).usdPerSlotDay;
-    this.cash -= lease + slots; this.fixedCostLog.push({ day, lease, slots });
+    this.cash -= lease + slots; this.fixedCostLog.push({ day, lease, slots }); this.addDaily(day, "fixed", lease + slots);
+    for (const d of this.daily.keys()) if (d < day - 120) this.daily.delete(d);
     if (Number.isFinite(this.keepDays)) {
       const cut = day - this.keepDays;
       if (this.log.length && this.log[0].day < cut) this.log = this.log.filter((f) => f.day >= cut);
       if (this.connectLog.length && this.connectLog[0].day < cut) this.connectLog = this.connectLog.filter((f) => f.day >= cut);
       if (this.fixedCostLog.length > this.keepDays * 2) this.fixedCostLog = this.fixedCostLog.slice(-this.keepDays);
     }
-    const flows = this.networkDemand(day);
+    this.scheduleDay(day, this.networkDemand(day), -Infinity);
+    this.q.push(t0 + MIN_PER_DAY, () => this.startDay(day + 1));
+  }
+
+  /** day 日の便を予約(after より後に出発する便のみ) */
+  private scheduleDay(day: number, flows: Map<string, Flow[]>, after: number) {
+    const t0 = day * MIN_PER_DAY;
     for (const r of this.routes.values()) {
+      if ((r.startDay ?? 0) > day) continue;
       const p = this.planes.get(r.planeId)!; const km = this.km(r.o, r.d);
       const legMin = blockHours(p.type, km) * 60 + p.type.minTurnMin;
       for (let k = 0; k < r.roundTrips * 2; k++) {
         const from = k % 2 ? r.d : r.o, to = k % 2 ? r.o : r.d, dep = t0 + r.firstDepMin + k * legMin;
-        this.q.push(dep, () => this.fly(day, r, p, from, to, dep, km, flows.get(`${from}>${to}`) ?? []));
+        if (dep > after) this.q.push(dep, () => this.fly(day, r, p, from, to, dep, km, flows.get(`${from}>${to}`) ?? []));
       }
     }
-    this.q.push(t0 + MIN_PER_DAY, () => this.startDay(day + 1));
+  }
+
+  /** セーブ用の状態(JSON化できる値のみ。運航記録は含めない) */
+  toSave() {
+    return {
+      v: 1, now: this.now, cash: this.cash, nextDay: this.nextDay,
+      planes: [...this.planes.values()].map((p) => ({ id: p.id, type: p.type.code, cabin: p.cabin, location: p.location })),
+      routes: [...this.routes.values()], slots: [...this.slots], reputation: [...this.reputation], marketFare: [...this.marketFare],
+      daily: [...this.daily],
+    };
+  }
+  /** セーブから復元。当日の残りの便は、保存済みの評判・市場運賃で需要を計算し直して予約する */
+  static fromSave(o: ReturnType<Simulation["toSave"]>): Simulation {
+    if (o?.v !== 1) throw new Error("対応していないセーブデータ");
+    const s = new Simulation(o.cash); s.q = new EventQueue();
+    s.now = o.now; s.nextDay = o.nextDay;
+    for (const p of o.planes) s.addPlane(p.id, p.type, p.cabin, p.location);
+    for (const r of o.routes) s.routes.set(r.id, r);
+    s.slots = new Map(o.slots); s.reputation = new Map(o.reputation); s.marketFare = new Map(o.marketFare); s.daily = new Map(o.daily);
+    const today = o.nextDay - 1;
+    if (today >= 0) s.scheduleDay(today, s.networkDemand(today, false), o.now);
+    s.q.push(o.nextDay * MIN_PER_DAY, () => s.startDay(o.nextDay));
+    return s;
   }
 
   /** 1日分の需要を、方向別の区間(from>to)ごとの旅客の流れとして計算。直行(地元)客と、自社便を乗り継ぐ客 */
-  private networkDemand(day: number) {
+  private networkDemand(day: number, mutate = true) {
     const flows = new Map<string, Flow[]>();
     const add = (from: string, to: string, f: Flow) => { const k = `${from}>${to}`; (flows.get(k) ?? flows.set(k, []).get(k)!).push(f); };
     const pairInfo = new Map<string, { r: Route; rep: number; ratioY: number; ratioJ: number }>();
     for (const r of this.routes.values()) {
       const p = this.planes.get(r.planeId)!; const km = this.km(r.o, r.d);
-      const rep = this.updateReputation(r, p, km);
+      const rep = mutate ? this.updateReputation(r, p, km) : this.reputation.get(r.id) ?? 1;
       const ref = referenceFareFor(r.o, r.d);
-      const mfr = this.updateMarketFare(r, ref);
+      const mfr = mutate ? this.updateMarketFare(r, ref) : this.marketFare.get(pairKey(r.o, r.d)) ?? 1;
       pairInfo.set(pairKey(r.o, r.d), { r, rep, ratioY: r.fares.Y / ref, ratioJ: r.fares.J / (ref * 3) });
       for (const [from, to] of [[r.o, r.d], [r.d, r.o]]) {
         const dm = pairDemand(from, to, r.fares, this.freq(from, to), mfr);
@@ -240,7 +272,7 @@ export class Simulation {
         const fares = { Y: ref * (a.ratioY + b.ratioY) / 2, J: ref * 3 * (a.ratioJ + b.ratioJ) / 2 };
         const dm = pairDemand(o, d, fares, f), rep = (a.rep + b.rep) / 2;
         if (dm.J + dm.Y <= 0) continue;
-        this.connectLog.push({ day, o, via: h, d, paxPerDay: (dm.J + dm.Y) * rep });
+        if (mutate) this.connectLog.push({ day, o, via: h, d, paxPerDay: (dm.J + dm.Y) * rep });
         add(o, h, { kind: "connect", J: dm.J * rep, Y: dm.Y * rep, fareJ: fares.J * share1, fareY: fares.Y * share1 });
         add(h, d, { kind: "connect", J: dm.J * rep, Y: dm.Y * rep, fareJ: fares.J * (1 - share1), fareY: fares.Y * (1 - share1) });
       }
@@ -286,7 +318,7 @@ export class Simulation {
     const revenue = pax.J * avgFare("J") + pax.Y * avgFare("Y") + cargoKg * PRICES.cargoUsdPerKg(km);
     const tot = want.J + want.Y, connectPax = tot > 0 ? Math.round((pax.J + pax.Y) * conn / tot) : 0;
     const cost = flightCost(p.type, km, pax.J + pax.Y);
-    this.cash += revenue - totalCost(cost);
+    this.cash += revenue - totalCost(cost); this.addDaily(day, "rev", revenue); this.addDaily(day, "cost", totalCost(cost));
     p.location = to;
     this.log.push({ day, routeId: r.id, from, to, planeId: p.id, depMin: dep, pax, connectPax, seats: { ...p.seats }, cargoKg: Math.round(cargoKg),
       spilled: Math.max(0, Math.round(want.J + want.Y) - pax.J - pax.Y), reputation: this.reputation.get(r.id) ?? 1, revenue, cost, offloadedByWeight: offloaded });

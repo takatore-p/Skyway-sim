@@ -3,6 +3,7 @@ import landJson from "../data/land.json" with { type: "json" };
 import { AIRCRAFT } from "../src/aircraft";
 import { isSlotTier } from "../src/economics";
 import { airports, greatCircleKm, type Airport } from "../src/world";
+import { getStore, type SaveMeta } from "./storage";
 
 type State = any;
 let tab = "airport", selected: string | null = null, lastStatic = "";
@@ -43,7 +44,7 @@ function renderTop() {
   if (!S) return;
   const day = Math.floor(S.now / 1440), date = new Date(START + day * 86400000);
   $("#clock").textContent = `${date.getUTCFullYear()}/${date.getUTCMonth() + 1}/${date.getUTCDate()} ${hhmm(S.now % 1440)} UTC`;
-  $("#cash").innerHTML = `資金 <span class="${S.cash < 0 ? "bad" : ""}">${usd(S.cash)}</span>`;
+  $("#cash").innerHTML = `${esc(company)}　資金 <span class="${S.cash < 0 ? "bad" : ""}">${usd(S.cash)}</span>`;
   document.querySelectorAll<HTMLButtonElement>("#speeds button").forEach((b) => b.classList.toggle("on", +b.dataset.speed! === S.speed));
 }
 
@@ -158,7 +159,7 @@ function pick(e: PointerEvent) {
 }
 
 // ---- パネル ----
-const TABS: [string, string][] = [["airport", "空港・路線開設"], ["routes", "路線"], ["fleet", "機材"], ["finance", "財務"]];
+const TABS: [string, string][] = [["airport", "空港・路線"], ["routes", "路線"], ["fleet", "機材"], ["finance", "財務"], ["save", "セーブ"]];
 $("#tabs").innerHTML = TABS.map(([k, l]) => `<button data-tab="${k}">${l}</button>`).join("");
 $("#tabs").onclick = (e) => { const b = (e.target as HTMLElement).closest("button"); if (b) { tab = b.dataset.tab!; renderPanel(true); } };
 function select(iata: string) { selected = iata; tab = "airport"; dirty = true; renderPanel(true); }
@@ -182,6 +183,7 @@ function renderPanel(force = false) {
   if (tab === "routes") P.innerHTML = `<h3>路線（直近7日の平均）</h3><div id="live"></div><p class="muted">運賃・往復数の変更は行をクリック。運賃は即時、往復数は翌日から反映。</p><div id="edit"></div>`;
   if (tab === "fleet") P.innerHTML = fleetPanel();
   if (tab === "finance") P.innerHTML = `<div id="live"></div>`;
+  if (tab === "save") { P.innerHTML = `<div id="savebox">読込中…</div>`; renderSaves(); }
   bindPanel(); renderLive(); hint();
 }
 
@@ -231,6 +233,15 @@ async function loadPlan() {
       await call("addRoute", { o, d, planeId: $<HTMLSelectElement>("#plane").value, roundTrips, firstDepMin: hh * 60 + mm, fares: { Y: +$<HTMLInputElement>("#fy").value, J: +$<HTMLInputElement>("#fj").value } });
       toast(`${o}-${d} を開設しました`); plan.o = null; tab = "routes"; dirty = true; renderPanel(true);
     } catch (e) { toast((e as Error).message); }
+  };
+}
+/** 確認ダイアログの代わり: 1回目で文言を変え、3秒以内にもう一度押すと実行 */
+function twoStep(b: HTMLButtonElement, label: string, act: () => void) {
+  const orig = b.textContent;
+  b.onclick = () => {
+    if (b.dataset.armed) { delete b.dataset.armed; b.textContent = orig; act(); return; }
+    b.dataset.armed = "1"; b.textContent = label; b.classList.add("warn");
+    setTimeout(() => { delete b.dataset.armed; b.textContent = orig; b.classList.remove("warn"); }, 3000);
   };
 }
 function cancelPlan() { plan.o = null; dirty = true; renderPanel(true); }
@@ -322,8 +333,49 @@ function editRoute(id: string) {
     const rt = +$<HTMLInputElement>("#ert").value; if (rt !== r.roundTrips) patch.roundTrips = rt;
     run(call("updateRoute", { id, patch }), "保存しました");
   };
-  $("#edel").onclick = () => { if (confirm(`${r.o}-${r.d} を廃止しますか？`)) run(call("removeRoute", { id }).then(() => ($("#edit").innerHTML = "")), "廃止しました"); };
+  twoStep($("#edel"), "もう一度押すと廃止", () => run(call("removeRoute", { id }).then(() => ($("#edit").innerHTML = "")), "廃止しました"));
 }
+
+// ---- アカウントとセーブ ----
+let company = (() => { try { return localStorage.getItem("skyway:company") || "スカイウェイ航空"; } catch { return "スカイウェイ航空"; } })();
+const SLOTS = ["save-1", "save-2", "save-3"];
+const gameDate = (min: number) => { const d = new Date(START + Math.floor(min / 1440) * 86400000); return `${d.getUTCFullYear()}/${d.getUTCMonth() + 1}/${d.getUTCDate()}`; };
+async function saveTo(slot: string) {
+  const st = await getStore(), data = await call("save");
+  await st.write(slot, { company, gameDay: Math.floor(data.now / 1440), cash: data.cash, savedAt: new Date().toISOString() }, { ...data, company });
+}
+async function renderSaves() {
+  const st = await getStore(); let metas: SaveMeta[] = [];
+  try { metas = await st.list(); } catch (e) { toast((e as Error).message); }
+  const box = $("#savebox"); if (!box || tab !== "save") return;
+  const by = new Map(metas.map((m) => [m.slot, m]));
+  const who = st.kind === "cloud" ? `claude.ai アカウント${st.userName ? `「${esc(st.userName)}」` : ""}に保存（他の人からは見えません）` : "このブラウザに保存（claude.ai 上で開くとアカウントに保存されます）";
+  const row = (slot: string, label: string, canSave: boolean) => {
+    const m = by.get(slot);
+    return `<div class="card"><div class="row" style="justify-content:space-between"><b>${label}</b>
+      <span class="muted">${m ? `${new Date(m.savedAt).toLocaleString("ja-JP")}` : "空き"}</span></div>
+      ${m ? `<div>${esc(m.company)}・${gameDate(m.gameDay * 1440)}・資金 ${usd(m.cash)}</div>` : ""}
+      <div class="row">${canSave ? `<button data-save="${slot}">保存</button>` : ""}${m ? `<button data-load="${slot}">読み込む</button><button data-del="${slot}">削除</button>` : ""}</div></div>`;
+  };
+  box.innerHTML = `<h3>アカウント</h3><div class="muted">${who}</div>
+    <div class="row"><label>会社名</label><input id="company" value="${esc(company)}" maxlength="30"></div>
+    <h3>セーブデータ</h3>${SLOTS.map((s, i) => row(s, `スロット${i + 1}`, true)).join("")}${row("auto", "オートセーブ（3分ごと）", false)}
+    <p class="muted">保存されるのは会社の状態（資金・機材・路線・発着枠・評判・日次収支）。路線別の直近7日の実績は読み込み後に再集計されます。</p>
+    <h3>新しいゲーム</h3><div class="row"><button id="newgame">最初から始める</button></div>`;
+  $<HTMLInputElement>("#company").onchange = (e) => { company = (e.target as HTMLInputElement).value.trim() || "スカイウェイ航空"; try { localStorage.setItem("skyway:company", company); } catch { /* 無視 */ } renderTop(); };
+  box.querySelectorAll<HTMLButtonElement>("button[data-save]").forEach((b) => {
+    const slot = b.dataset.save!, act = () => run(saveTo(slot).then(renderSaves), "保存しました");
+    by.has(slot) ? twoStep(b, "もう一度押すと上書き", act) : (b.onclick = act);
+  });
+  box.querySelectorAll<HTMLButtonElement>("button[data-load]").forEach((b) => twoStep(b, "もう一度押すと読込（現在の進行は失われます）", async () => {
+    const data: any = await st.read(b.dataset.load!); if (!data) return toast("データがありません");
+    await run(call("load", { data }).then(() => { if (data.company) company = data.company; selected = null; plan.o = null; dirty = true; renderTop(); }), "読み込みました");
+  }));
+  box.querySelectorAll<HTMLButtonElement>("button[data-del]").forEach((b) => twoStep(b, "もう一度押すと削除", () => run(st.remove(b.dataset.del!).then(renderSaves), "削除しました")));
+  twoStep($("#newgame"), "もう一度押すと最初から（未保存の進行は失われます）", () => run(call("newGame").then(() => { selected = null; plan.o = null; dirty = true; }), "新しいゲームを始めました"));
+}
+let lastAutoNow = -1;
+setInterval(() => { if (S && S.now !== lastAutoNow && S.now > 0) { lastAutoNow = S.now; saveTo("auto").catch(() => {}); } }, 180000);
 
 function onState() { renderTop(); renderPanel(); dirty = true; }
 hint();
