@@ -64,8 +64,24 @@ export const inProduction = (t: AircraftType) => t.years[1] === null || t.years[
 export const usedAge = (t: AircraftType) => inProduction(t) ? 8 : Math.min(30, CURRENT_YEAR - t.years[1]! + 6);
 /** 機齢 age 年の機体の価値(年7%の減価, 下限は新造の5%) */
 export const valueAtAge = (t: AircraftType, age: number) => t.priceUsd * Math.max(0.05, 0.93 ** age);
-/** 月額リース料(リースレートファクター: 新造0.85%/月、機齢1年ごとに+0.03%) */
-export const leaseMonthly = (t: AircraftType, age: number) => valueAtAge(t, age) * (0.0085 + 0.0003 * age);
+/**
+ * 市場リース料の基準点: [機齢, 月額 千USD]。2024-25年頃の業界紙・鑑定会社の公表水準をもとにした概算(丸め値)。
+ * 新造機は新造時、生産終了機は中古市場の代表的な機齢で置く。旅客需要の乏しい機種(A340/747-400/MD-11/A380 等)は価値以上に安い
+ */
+export const LEASE_REF: Record<string, [number, number]> = {
+  AT76: [0, 190], DH8D: [10, 110], CRJ9: [12, 85], E175: [0, 175], E290: [0, 260], BCS3: [0, 320],
+  MD82: [30, 35], B712: [22, 70], B737: [15, 130], B738: [12, 240], B38M: [0, 390], A319: [15, 140], A320: [12, 250],
+  A20N: [0, 390], A21N: [0, 470], B752: [28, 100], B763: [18, 200], A333: [12, 400], A339: [0, 830], A343: [20, 150],
+  MD11: [30, 80], B788: [0, 950], B789: [0, 1150], B78X: [0, 1250], A359: [0, 1150], A35K: [0, 1350],
+  B772: [20, 300], B77W: [10, 700], B744: [25, 150], B748: [10, 800], A388: [12, 650],
+};
+/** 機齢による形: 価値(年7%減) × リースレートファクター(新造0.72%/月、機齢1年ごとに+0.025%) */
+const leaseShape = (t: AircraftType, age: number) => valueAtAge(t, age) * (0.0072 + 0.00025 * age);
+/** 月額リース料(USD)。基準点に合わせ、機齢による変化は leaseShape で外挿 */
+export function leaseMonthly(t: AircraftType, age: number) {
+  const ref = LEASE_REF[t.code]; if (!ref) return leaseShape(t, age);
+  return ref[1] * 1000 * leaseShape(t, age) / leaseShape(t, ref[0]);
+}
 /** 機齢による整備費の増加率 */
 export const mxAgeFactor = (age: number) => 1 + 0.025 * age;
 
