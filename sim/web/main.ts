@@ -1,7 +1,9 @@
 // 画面: 地図(canvas)と操作パネル。シミュレーションは worker.ts で動く
 import landJson from "../data/land.json" with { type: "json" };
-import { AIRCRAFT } from "../src/aircraft";
-import { isSlotTier } from "../src/economics";
+import { AIRCRAFT, AISLE_IN, CLASSES, CLASS_NAME, SEAT_TYPES, cabinCostUsd, cabinLengthUsed, defaultCabin, inProduction, leaseMonthly, parseLayout,
+  sectionProblems, sectionSeats, seatsOf, usedAge, valueAtAge, type CabinClass, type CabinSection, type SeatType } from "../src/aircraft";
+import { REGISTRIES, regProblem, registryOf, suggestReg } from "../src/registry";
+import { PRICES, isSlotTier, payloadLimitKg } from "../src/economics";
 import { airports, greatCircleKm, type Airport } from "../src/world";
 import { getStore, type SaveMeta } from "./storage";
 
@@ -12,6 +14,9 @@ const $ = <T extends HTMLElement>(s: string) => document.querySelector(s) as T;
 const fmt = (x: number, d = 0) => x.toLocaleString("ja-JP", { maximumFractionDigits: d, minimumFractionDigits: d });
 const usd = (x: number) => (x < 0 ? "-$" : "$") + fmt(Math.abs(Math.round(x)));
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+const fareInputs = (pre: string, f: Record<string, number>) => `<div class="row fares">${CLASSES.map((c) => `<label>${c}<input id="${pre}${c}" type="number" min="1" value="${Math.round(f[c])}"></label>`).join("")}</div>`;
+const readFares = (pre: string) => Object.fromEntries(CLASSES.map((c) => [c, +$<HTMLInputElement>(`#${pre}${c}`).value]));
+const seatStr = (x: Record<string, number>) => CLASSES.filter((c) => x[c] > 0).map((c) => `${c}${x[c]}`).join(" ") || "0";
 const hhmm = (m: number) => `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(Math.floor(m % 60)).padStart(2, "0")}`;
 
 // ---- worker との通信 ----
@@ -57,10 +62,15 @@ const W = () => cv.clientWidth, H = () => cv.clientHeight;
 const toPx = (mx: number, my: number, off = 0): [number, number] => [W() / 2 + (mx + off - view.x) * view.s, H() / 2 - (my - view.y) * view.s];
 const css = (v: string) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 const showAirport = (a: Airport) => a.type === "large_airport" || (a.type === "medium_airport" && view.s > 700) || view.s > 3000;
-const apts = [...airports.values()].filter((a) => a.type !== "small_airport" && a.type !== "heliport");
+// 座標変換は一度だけ: 陸地は Path2D(メルカトル座標)にして描画時は変換行列だけ変える。空港・大圏航路も事前計算してキャッシュ
+const apts = [...airports.values()].filter((a) => a.type !== "small_airport" && a.type !== "heliport").map((a) => Object.assign(a, { m: merc(a.lat, a.lon) }));
+const land = new Path2D();
+for (const poly of landJson.polys as number[][][]) poly.forEach(([lon, lat], i) => { const [x, y] = merc(lat, lon); i ? land.lineTo(x, y) : land.moveTo(x, y); }), land.closePath();
 let dirty = true;
 
-function greatCircle(a: { lat: number; lon: number }, b: { lat: number; lon: number }, n = 48) {
+/** 大圏航路をメルカトル座標の点列(日付変更線で分割)にして返す。路線ごとにキャッシュ */
+const gcCache = new Map<string, Path2D>();
+function greatCirclePts(a: { lat: number; lon: number }, b: { lat: number; lon: number }, n = 48) {
   const p1 = [a.lat * R, a.lon * R], p2 = [b.lat * R, b.lon * R];
   const d = greatCircleKm(a, b) / 6371; const pts: [number, number][] = [];
   for (let i = 0; i <= n; i++) {
@@ -73,60 +83,59 @@ function greatCircle(a: { lat: number; lon: number }, b: { lat: number; lon: num
   }
   return pts;
 }
-function strokeGeo(pts: [number, number][], off: number) {
-  ctx.beginPath(); let prev: number | null = null;
-  for (const [lat, lon] of pts) {
-    const [mx, my] = merc(lat, lon), [x, y] = toPx(mx, my, off);
-    if (prev !== null && Math.abs(lon - prev) > 180) ctx.moveTo(x, y); else if (prev === null) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+function gcPath(o: string, d: string) {
+  const k = `${o}>${d}`; let p = gcCache.get(k); if (p) return p;
+  p = new Path2D(); let prev: number | null = null;
+  for (const [lat, lon] of greatCirclePts(airports.get(o)!, airports.get(d)!)) {
+    const [x, y] = merc(lat, lon);
+    if (prev === null || Math.abs(lon - prev) > 180) p.moveTo(x, y); else p.lineTo(x, y);
     prev = lon;
   }
-  ctx.stroke();
+  gcCache.set(k, p); return p;
 }
+/** 世界のコピー(経度±360°)のうち画面に入るもの */
+const visibleOffs = () => [-2 * Math.PI, 0, 2 * Math.PI].filter((off) => toPx(Math.PI, 0, off)[0] > 0 && toPx(-Math.PI, 0, off)[0] < W());
 
 function draw() {
   dirty = false;
-  const dpr = devicePixelRatio || 1;
-  if (cv.width !== W() * dpr || cv.height !== H() * dpr) { cv.width = W() * dpr; cv.height = H() * dpr; }
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W(), H());
-  const offs = [-2 * Math.PI, 0, 2 * Math.PI];
-  ctx.fillStyle = css("--land"); ctx.strokeStyle = css("--landline"); ctx.lineWidth = 0.6;
+  const dpr = devicePixelRatio || 1, w = W(), h = H();
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
+  const C = { land: css("--land"), landline: css("--landline"), route: css("--route"), muted: css("--muted"), accent: css("--accent"), ink: css("--ink") };
+  const offs = visibleOffs();
+  /** メルカトル座標をそのまま描くための変換 */
+  const geo = (off: number) => ctx.setTransform(dpr * view.s, 0, 0, -dpr * view.s, dpr * (w / 2 + (off - view.x) * view.s), dpr * (h / 2 + view.y * view.s));
+  ctx.fillStyle = C.land; ctx.strokeStyle = C.landline;
+  for (const off of offs) { geo(off); ctx.lineWidth = 0.6 / view.s; ctx.fill(land); ctx.stroke(land); }
+  // 自社路線・計画中の路線
   for (const off of offs) {
-    if (Math.abs(off + Math.PI - view.x) * view.s > W() / 2 + Math.PI * view.s * 1.05) continue;
-    ctx.beginPath();
-    for (const poly of landJson.polys as number[][][]) {
-      poly.forEach(([lon, lat], i) => { const [mx, my] = merc(lat, lon), [x, y] = toPx(mx, my, off); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
-      ctx.closePath();
-    }
-    ctx.fill(); ctx.stroke();
+    geo(off); ctx.strokeStyle = C.route; ctx.lineWidth = 2 / view.s;
+    for (const r of S?.routes ?? []) ctx.stroke(gcPath(r.o, r.d));
+    if (plan.o && selected && selected !== plan.o) { ctx.setLineDash([6 / view.s, 4 / view.s]); ctx.strokeStyle = C.muted; ctx.stroke(gcPath(plan.o, selected)); ctx.setLineDash([]); }
   }
-  // 自社路線
-  ctx.strokeStyle = css("--route"); ctx.lineWidth = 2;
-  for (const r of S?.routes ?? []) { const g = greatCircle(airports.get(r.o)!, airports.get(r.d)!); for (const off of offs) strokeGeo(g, off); }
-  // 計画中の路線
-  if (plan.o && selected && selected !== plan.o) {
-    ctx.setLineDash([6, 4]); ctx.strokeStyle = css("--muted");
-    const g = greatCircle(airports.get(plan.o)!, airports.get(selected)!); for (const off of offs) strokeGeo(g, off); ctx.setLineDash([]);
-  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   // 空港
   const mine = new Set<string>((S?.slots ?? []).map((s: any) => s.iata));
+  ctx.font = "11px system-ui";
   for (const off of offs) for (const a of apts) {
     const m = mine.has(a.iata);
     if (!m && !showAirport(a) && a.iata !== selected) continue;
-    const [mx, my] = merc(a.lat, a.lon), [x, y] = toPx(mx, my, off);
-    if (x < -10 || y < -10 || x > W() + 10 || y > H() + 10) continue;
+    const [x, y] = toPx(a.m[0], a.m[1], off);
+    if (x < -10 || y < -10 || x > w + 10 || y > h + 10) continue;
     const r = Math.max(1.5, Math.min(6, Math.log10(Math.max(a.access, 1e4)) - 3.2)) * (view.s > 2000 ? 1.3 : 1);
     ctx.beginPath(); ctx.arc(x, y, r, 0, 7);
-    ctx.fillStyle = a.iata === selected ? "#e8590c" : m ? css("--accent") : css("--muted"); ctx.fill();
-    if (view.s > 1400 || m || a.iata === selected) { ctx.fillStyle = css("--ink"); ctx.font = "11px system-ui"; ctx.fillText(a.iata, x + r + 2, y + 4); }
+    ctx.fillStyle = a.iata === selected ? "#e8590c" : m ? C.accent : C.muted; ctx.fill();
+    if (view.s > 1400 || m || a.iata === selected) { ctx.fillStyle = C.ink; ctx.fillText(a.iata, x + r + 2, y + 4); }
   }
-  // 機材
+  // 飛行中の機材
+  ctx.fillStyle = "#e8590c";
   for (const p of S?.positions ?? []) {
-    if (!p.from) continue;  // 地上の機材は描かない
-    const g = greatCircle(airports.get(p.from)!, airports.get(p.to)!, 64), i = Math.min(63, Math.floor(p.progress * 64));
-    const [lat, lon] = g[i], [la2, lo2] = g[i + 1]; let hd = 0;
+    if (!p.from) continue;
+    const g = greatCirclePts(airports.get(p.from)!, airports.get(p.to)!, 64), i = Math.min(63, Math.floor(p.progress * 64));
+    const [lat, lon] = g[i], [la2, lo2] = g[i + 1];
     for (const off of offs) {
-      const [x, y] = toPx(...merc(lat, lon), off), [x2, y2] = toPx(...merc(la2, lo2), off); hd = Math.atan2(y2 - y, x2 - x);
-      ctx.save(); ctx.translate(x, y); ctx.rotate(hd); ctx.fillStyle = "#e8590c";
+      const [x, y] = toPx(...merc(lat, lon), off), [x2, y2] = toPx(...merc(la2, lo2), off);
+      ctx.save(); ctx.translate(x, y); ctx.rotate(Math.atan2(y2 - y, x2 - x));
       ctx.beginPath(); ctx.moveTo(7, 0); ctx.lineTo(-5, -4); ctx.lineTo(-3, 0); ctx.lineTo(-5, 4); ctx.closePath(); ctx.fill(); ctx.restore();
     }
   }
@@ -152,7 +161,7 @@ function pick(e: PointerEvent) {
   let best: Airport | null = null, bd = 12;
   for (const off of [-2 * Math.PI, 0, 2 * Math.PI]) for (const a of apts) {
     if (!showAirport(a) && !(S?.slots ?? []).some((s: any) => s.iata === a.iata)) continue;
-    const [x, y] = toPx(...merc(a.lat, a.lon), off), d = Math.hypot(x - mx, y - my);
+    const [x, y] = toPx(a.m[0], a.m[1], off), d = Math.hypot(x - mx, y - my);
     if (d < bd) { bd = d; best = a; }
   }
   if (best) select(best.iata);
@@ -174,7 +183,7 @@ const tierOptions = (cur: number) => { const o: number[] = [0]; for (let n = 10;
 /** force=false のときは入力中のフォームを壊さないよう、表だけ更新する */
 function renderPanel(force = false) {
   if (!S) return;
-  const key = `${tab}|${selected}|${plan.o}|${S.planes.length}|${S.routes.length}`;
+  const key = `${tab}|${selected}|${plan.o}|${S.planes.length}|${S.routes.length}|${acq.reconf}`;
   if (!force && key === lastStatic) { renderLive(); return; }
   lastStatic = key;
   document.querySelectorAll<HTMLButtonElement>("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
@@ -211,12 +220,12 @@ async function loadPlan() {
   const o = plan.o!, d = selected!, rt = +($<HTMLInputElement>("#rt")?.value ?? 1) || 1;
   const est = await call("estimate", { o, d, roundTrips: rt }); if (!$("#planbox") || selected !== d) return;
   const usable = est.planes.filter((p: any) => p.canFly && !p.assigned);
-  const keep = { plane: $<HTMLSelectElement>("#plane")?.value, dep: $<HTMLInputElement>("#dep")?.value, fy: $<HTMLInputElement>("#fy")?.value, fj: $<HTMLInputElement>("#fj")?.value };
+  const keep = { plane: $<HTMLSelectElement>("#plane")?.value, dep: $<HTMLInputElement>("#dep")?.value, fares: $("#pfY") ? readFares("pf") : est.refs };
   $("#planbox").innerHTML = `<b>${o} → ${d}</b> <span class="muted">${fmt(est.km)}km</span>
     <div class="muted">市場全体の需要 ${fmt(est.market)}人/日(片道)・基準運賃Y ${usd(est.ref)}</div>
-    <div class="row"><label>機材</label><select id="plane">${usable.map((p: any) => `<option value="${p.id}" data-max="${p.maxRoundTrips}">${p.id} ${p.type} ${p.seats}席・最大${p.maxRoundTrips}往復・${p.blockMin}分</option>`).join("") || "<option value=''>使える空き機材なし(機材タブでリース)</option>"}</select></div>
+    <div class="row"><label>機材</label><select id="plane">${usable.map((p: any) => `<option value="${p.id}" data-max="${p.maxRoundTrips}">${p.id} ${p.type} ${p.seats}席・最大${p.maxRoundTrips}往復・${p.blockMin}分</option>`).join("") || "<option value=''>使える空き機材なし(機材タブで取得)</option>"}</select></div>
     <div class="row"><label>1日の往復数</label><input id="rt" type="number" min="1" value="${rt}"> <label style="min-width:0">初便(UTC)</label><input id="dep" type="time" value="${keep.dep ?? "00:00"}"></div>
-    <div class="row"><label>運賃 Y</label><input id="fy" type="number" value="${keep.fy ?? Math.round(est.ref)}"> <label style="min-width:0">J</label><input id="fj" type="number" value="${keep.fj ?? Math.round(est.ref * 3)}"></div>
+    <div class="muted">片道運賃(USD)。基準 ${CLASSES.map((c) => `${c} ${usd(est.refs[c])}`).join("・")}。機材に無いクラスの運賃は使われません</div>${fareInputs("pf", keep.fares)}
     <div class="muted">この往復数での自社の取り分 ${fmt(est.share * 100, 1)}% → 基準運賃なら約 ${fmt(est.paxPerDay)}人/日(片道)</div>
     <div class="row"><label></label><label style="min-width:0"><input type="checkbox" id="autoslot" checked> 不足する発着枠を自動で確保</label></div>
     <div class="row"><button class="primary" id="open" ${usable.length ? "" : "disabled"}>開設（翌日から運航）</button><button id="cancelplan">中止</button></div>`;
@@ -230,7 +239,7 @@ async function loadPlan() {
         const s = await call("slotInfo", { iata: x }), need = s.used + 2 * roundTrips;
         if (need > s.held) await call("setSlots", { iata: x, n: nextTier(need) });
       }
-      await call("addRoute", { o, d, planeId: $<HTMLSelectElement>("#plane").value, roundTrips, firstDepMin: hh * 60 + mm, fares: { Y: +$<HTMLInputElement>("#fy").value, J: +$<HTMLInputElement>("#fj").value } });
+      await call("addRoute", { o, d, planeId: $<HTMLSelectElement>("#plane").value, roundTrips, firstDepMin: hh * 60 + mm, fares: readFares("pf") });
       toast(`${o}-${d} を開設しました`); plan.o = null; tab = "routes"; dirty = true; renderPanel(true);
     } catch (e) { toast((e as Error).message); }
   };
@@ -246,14 +255,91 @@ function twoStep(b: HTMLButtonElement, label: string, act: () => void) {
 }
 function cancelPlan() { plan.o = null; dirty = true; renderPanel(true); }
 
+// ---- 機材: 取得(購入/リース)と座席構成の編集 ----
+const acq = { type: "A20N", used: false, own: "lease" as "own" | "lease", country: "JP", reg: "", base: "HND", sections: defaultCabin(AIRCRAFT.A20N, "CY").sections, reconf: null as string | null };
+/** 標準構成の満席で飛べる最大距離(100km刻み) */
+const rangeKm = (t: typeof AIRCRAFT[string]) => { const pax = CLASSES.reduce((a, c) => a + seatsOf(t, defaultCabin(t, "CY"))[c], 0) * PRICES.paxKg; let k = 0; while (k < 20000 && payloadLimitKg(t, k + 100) >= pax) k += 100; return k; };
+const SEAT_SHORT: Record<SeatType, string> = { slim: "スリム", standard: "標準", recliner: "リクライナー", angled: "斜めフラット", flatbed: "フルフラット", suite: "個室" };
+const typeOf = () => AIRCRAFT[acq.type];
+const acqAge = () => (acq.used || !inProduction(typeOf()) ? usedAge(typeOf()) : 0);
 function fleetPanel() {
-  const types = Object.values(AIRCRAFT);
-  return `<h3>機材をリース</h3>
-    <div class="row"><label>機種</label><select id="ptype">${types.map((t) => `<option value="${t.code}">${t.name}（月${usd(t.leaseUsdPerMonth)}）</option>`).join("")}</select></div>
-    <div class="row"><label>座席</label><select id="pcab"><option value="0">全席エコノミー</option><option value="1">ビジネス＋エコノミー</option></select></div>
-    <div class="row"><label>配置空港</label><input id="pbase" value="${selected ?? "HND"}" size="5"></div>
-    <div class="row"><button class="primary" id="lease">リース契約</button></div>
+  const types = Object.values(AIRCRAFT), t = typeOf();
+  if (!acq.reg || regProblem(acq.country, acq.reg)) acq.reg = suggestReg(acq.country, new Set(S.planes.map((p: any) => p.id)));
+  const head = acq.reconf ? `<h3>座席改修: ${esc(acq.reconf)} (${esc(t.name)})</h3>` : `<h3>機材を取得</h3>
+    <div class="row"><label>機種</label><select id="ptype">${types.map((x) => `<option value="${x.code}" ${x.code === acq.type ? "selected" : ""}>${esc(x.name)}${inProduction(x) ? "" : "（生産終了・中古のみ）"}</option>`).join("")}</select></div>
+    <div class="muted">${t.years[0]}年就航・航続(満席時)約${fmt(rangeKm(t))}km・客室 幅${t.cabinWidthIn}in×長さ${t.cabinLengthIn}in・非常口制限${t.exitLimit}席</div>
+    <div class="row"><label>新造/中古</label><select id="pused" ${inProduction(t) ? "" : "disabled"}><option value="0" ${!acq.used && inProduction(t) ? "selected" : ""}>新造</option><option value="1" ${acq.used || !inProduction(t) ? "selected" : ""}>中古（機齢${usedAge(t)}年）</option></select>
+      <select id="pown"><option value="lease" ${acq.own === "lease" ? "selected" : ""}>リース</option><option value="own" ${acq.own === "own" ? "selected" : ""}>購入</option></select></div>
+    <div class="row"><label>登録国</label><select id="pcountry">${REGISTRIES.map((r) => `<option value="${r.country}" ${r.country === acq.country ? "selected" : ""}>${esc(r.name)} (${esc(r.prefix)})</option>`).join("")}</select></div>
+    <div class="row"><label>登録記号</label><input id="preg" value="${esc(acq.reg)}" size="10"> <span class="muted" id="regmsg"></span></div>
+    <div class="row"><label>配置空港</label><input id="pbase" value="${esc(selected ?? acq.base)}" size="5"></div>`;
+  return `${head}<h4>座席構成</h4><div class="row"><label>標準構成</label><select id="preset"><option value="">選ぶと置き換え…</option><option value="Y">全席エコノミー</option><option value="CY">ビジネス＋エコノミー</option><option value="CWY">ビジネス＋プレエコ＋エコノミー</option><option value="FCWY">4クラス</option></select></div>
+    <div class="scroll"><table class="cab" id="cabtab"></table></div><div class="row"><button id="addsec">＋区画を追加</button></div>
+    <div id="cabsum" class="card"></div>
+    <div class="row">${acq.reconf ? `<button class="primary" id="doreconf">改修する</button><button id="cancelreconf">やめる</button>` : `<button class="primary" id="doacq">取得</button>`}</div>
     <h3>保有機材</h3><div id="live"></div>`;
+}
+function renderCabTable() {
+  const tb = $("#cabtab"); if (!tb) return;
+  tb.innerHTML = `<tr><th>クラス</th><th>座席</th><th>並び</th><th>幅in</th><th>ピッチin</th><th>列</th><th>席</th><th></th></tr>` + acq.sections.map((x, i) => `<tr data-i="${i}">
+    <td><select data-k="cls">${CLASSES.map((c) => `<option value="${c}" ${c === x.cls ? "selected" : ""}>${c}</option>`).join("")}</select></td>
+    <td><select data-k="seat">${(Object.keys(SEAT_TYPES) as SeatType[]).map((k) => `<option value="${k}" ${k === x.seat ? "selected" : ""}>${SEAT_SHORT[k]}</option>`).join("")}</select></td>
+    <td><input data-k="layout" value="${esc(x.layout)}" size="6"></td><td><input data-k="widthIn" type="number" step="0.5" value="${x.widthIn}"></td>
+    <td><input data-k="pitchIn" type="number" value="${x.pitchIn}"></td><td><input data-k="rows" type="number" min="1" value="${x.rows}"></td>
+    <td class="n" data-seats>${sectionSeats(x)}</td><td><button data-del="${i}" title="削除">×</button></td></tr><tr class="prob"><td colspan="8" data-prob="${i}"></td></tr>`).join("");
+  tb.querySelectorAll<HTMLElement>("[data-k]").forEach((el) => (el.oninput = () => {
+    const i = +el.closest("tr")!.dataset.i!, k = el.dataset.k as keyof CabinSection, v = (el as HTMLInputElement).value;
+    (acq.sections[i] as any)[k] = k === "widthIn" || k === "pitchIn" || k === "rows" ? +v : v;
+    if (k === "seat") { const st = SEAT_TYPES[v as SeatType], sec = acq.sections[i]; sec.pitchIn = Math.max(st.pitch[0], Math.min(st.pitch[1], sec.pitchIn)); sec.widthIn = Math.max(st.width[0], Math.min(st.width[1], sec.widthIn)); renderCabTable(); }
+    renderCabSummary();
+  }));
+  tb.querySelectorAll<HTMLButtonElement>("button[data-del]").forEach((b) => (b.onclick = () => { acq.sections.splice(+b.dataset.del!, 1); renderCabTable(); }));
+  renderCabSummary();
+}
+const bar = (v: number, max: number) => `<span class="bar"><i style="width:${Math.min(100, (100 * v) / max)}%" class="${v > max ? "over" : ""}"></i></span>`;
+function renderCabSummary() {
+  const box = $("#cabsum"); if (!box) return;
+  const t = typeOf(), cfg = { sections: acq.sections };
+  acq.sections.forEach((x, i) => {
+    const g = parseLayout(x.layout), used = g.reduce((a, n) => a + n, 0) * (x.widthIn + (SEAT_TYPES[x.seat]?.extra ?? 0)) + (g.length - 1) * AISLE_IN;
+    const pr = sectionProblems(t, x), cell = document.querySelector(`[data-prob="${i}"]`), sc = document.querySelector(`tr[data-i="${i}"] [data-seats]`);
+    if (sc) sc.textContent = String(sectionSeats(x) || 0);
+    if (cell) cell.innerHTML = `<span class="muted">横幅 ${fmt(used, 1)}/${t.cabinWidthIn}in</span> ${bar(used, t.cabinWidthIn)} ${pr.length ? `<span class="bad">${esc(pr.join("、"))}</span>` : ""}`;
+  });
+  const seats: Record<CabinClass, number> = { F: 0, C: 0, W: 0, Y: 0 }; acq.sections.forEach((x) => (seats[x.cls] += sectionSeats(x) || 0));
+  const total = CLASSES.reduce((a, c) => a + seats[c], 0), len = cabinLengthUsed(cfg);
+  let err = ""; try { seatsOf(t, cfg); } catch (e) { err = (e as Error).message; }
+  const cost = cabinCostUsd(cfg), age = acq.reconf ? null : acqAge();
+  box.innerHTML = `<div><b>${CLASSES.filter((c) => seats[c]).map((c) => `${CLASS_NAME[c]} ${seats[c]}`).join(" / ") || "座席なし"}</b>（計${total}席・非常口制限${t.exitLimit}）</div>
+    <div>客室長 ${fmt(len)}/${t.cabinLengthIn}in ${bar(len, t.cabinLengthIn)}</div>
+    <div>客室装備費 ${usd(cost)}${age === null ? "" : acq.own === "own" ? `・機体価格 ${usd(valueAtAge(t, age))}・支払計 <b>${usd(cost + valueAtAge(t, age))}</b>` : `・リース料 <b>${usd(leaseMonthly(t, age))}/月</b>（機齢${age}年）・初期費用 ${usd(cost)}`}</div>
+    ${err ? `<div class="bad">${esc(err)}</div>` : `<div class="good">この構成で成立します</div>`}`;
+  const go = $<HTMLButtonElement>(acq.reconf ? "#doreconf" : "#doacq"); if (go) go.disabled = !!err;
+}
+function bindFleet() {
+  if (!$("#cabtab")) return;
+  renderCabTable();
+  const rerender = () => renderPanel(true);
+  const pt = $<HTMLSelectElement>("#ptype");
+  if (pt) pt.onchange = () => { acq.type = pt.value; acq.used = !inProduction(typeOf()); acq.sections = defaultCabin(typeOf(), typeOf().cabinWidthIn >= 170 ? "CWY" : "CY").sections; rerender(); };
+  const pu = $<HTMLSelectElement>("#pused"); if (pu) pu.onchange = () => { acq.used = pu.value === "1"; renderCabSummary(); };
+  const po = $<HTMLSelectElement>("#pown"); if (po) po.onchange = () => { acq.own = po.value as "own" | "lease"; renderCabSummary(); };
+  const pc = $<HTMLSelectElement>("#pcountry"); if (pc) pc.onchange = () => { acq.country = pc.value; acq.reg = ""; rerender(); };
+  const pr = $<HTMLInputElement>("#preg");
+  if (pr) { const chk = () => { acq.reg = pr.value.trim().toUpperCase(); const m = regProblem(acq.country, acq.reg) ?? (S.planes.some((p: any) => p.id === acq.reg) ? "使用中" : null); $("#regmsg").innerHTML = m ? `<span class="bad">${esc(m)}</span>` : `<span class="good">OK</span>`; }; pr.oninput = chk; chk(); }
+  const pb = $<HTMLInputElement>("#pbase"); if (pb) pb.onchange = () => (acq.base = pb.value.trim().toUpperCase());
+  $<HTMLSelectElement>("#preset").onchange = (e) => { const k = (e.target as HTMLSelectElement).value as any; if (k) { acq.sections = defaultCabin(typeOf(), k).sections; renderCabTable(); } };
+  $("#addsec").onclick = () => { const last = acq.sections[acq.sections.length - 1]; acq.sections.push(last ? { ...last, rows: 1 } : { cls: "Y", seat: "standard", layout: typeOf().cabinWidthIn >= 132 ? "3-3" : "2-2", widthIn: 17.5, pitchIn: 31, rows: 10 }); renderCabTable(); };
+  const da = $("#doacq");
+  if (da) da.onclick = () => {
+    const base = $<HTMLInputElement>("#pbase").value.trim().toUpperCase(); if (!airports.has(base)) return toast(`空港 ${base} が見つかりません`);
+    acq.base = base;
+    run(call("acquire", { reg: acq.reg, country: acq.country, type: acq.type, cabin: { sections: acq.sections.map((x) => ({ ...x })) }, base, ownership: acq.own, used: acq.used })
+      .then(() => { acq.reg = ""; }), `${acq.reg} を${acq.own === "own" ? "購入" : "リース"}しました`);
+  };
+  const dr = $("#doreconf");
+  if (dr) dr.onclick = () => run(call("reconfigure", { id: acq.reconf, cabin: { sections: acq.sections.map((x) => ({ ...x })) } }).then(() => { acq.reconf = null; rerender(); }), "座席を改修しました");
+  const cr = $("#cancelreconf"); if (cr) cr.onclick = () => { acq.reconf = null; acq.sections = defaultCabin(typeOf(), "CY").sections; rerender(); };
 }
 
 function bindPanel() {
@@ -271,12 +357,7 @@ function bindPanel() {
   if ($("#planbox")) loadPlan();
   const sp = $("#startplan"); if (sp) sp.onclick = () => { plan.o = selected; renderPanel(true); };
   const cp = $("#cancelplan"); if (cp) cp.onclick = cancelPlan;
-  const ls = $("#lease");
-  if (ls) ls.onclick = () => {
-    const base = $<HTMLInputElement>("#pbase").value.trim().toUpperCase();
-    if (!airports.has(base)) return toast(`空港 ${base} が見つかりません`);
-    run(call("addPlane", { type: $<HTMLSelectElement>("#ptype").value, withJ: $<HTMLSelectElement>("#pcab").value === "1", base }), "リースしました");
-  };
+  bindFleet();
 }
 
 /** 状態の更新ごとに描き直す部分(表・数値) */
@@ -286,19 +367,24 @@ function renderLive() {
     if (!S.routes.length) { L.innerHTML = `<p class="muted">路線はまだありません。空港タブから開設できます。</p>`; return; }
     L.innerHTML = `<table><tr><th>路線</th><th>往復</th><th>搭乗率</th><th>旅客/日</th><th>損益/日</th><th>評判</th></tr>${S.routes.map((r: any) => {
       const s = r.stats, days = 7;
-      return `<tr data-route="${r.id}" style="cursor:pointer"><td>${r.o}-${r.d}<div class="muted">${r.planeId} ${hhmm(r.firstDepMin)}発</div></td><td>${r.roundTrips}</td>
+      return `<tr data-route="${r.id}" style="cursor:pointer"><td>${r.o}-${r.d}<div class="muted">${esc(r.planeId)} ${hhmm(r.firstDepMin)}発</div></td><td>${r.roundTrips}</td>
         <td>${s ? fmt((100 * s.pax) / s.seats) + "%" : "—"}</td><td>${s ? fmt(s.pax / days) : "—"}</td>
         <td class="${s && s.rev - s.cost < 0 ? "bad" : "good"}">${s ? usd((s.rev - s.cost) / days) : "—"}</td><td>${fmt(r.rep, 2)}</td></tr>`;
     }).join("")}</table><p class="muted">損益は運航費のみ（リース料・発着枠の固定費は財務タブ）。</p>`;
     L.querySelectorAll<HTMLElement>("tr[data-route]").forEach((tr) => (tr.onclick = () => editRoute(tr.dataset.route!)));
   }
   if (tab === "fleet") {
-    L.innerHTML = S.planes.length ? `<table><tr><th>機材</th><th>座席</th><th>路線</th><th>リース/月</th><th></th></tr>${S.planes.map((p: any) => {
-      const r = S.routes.find((x: any) => x.id === p.routeId);
-      return `<tr><td>${p.id} ${p.type}</td><td>J${p.seats.J} Y${p.seats.Y}</td><td>${r ? `${r.o}-${r.d}` : "未割当"}</td><td>${usd(p.lease)}</td>
-        <td>${r ? "" : `<button data-ret="${p.id}">返却</button>`}</td></tr>`;
-    }).join("")}</table>` : `<p class="muted">機材がありません。</p>`;
-    L.querySelectorAll<HTMLButtonElement>("button[data-ret]").forEach((b) => (b.onclick = () => run(call("removePlane", { id: b.dataset.ret }), "返却しました")));
+    L.innerHTML = S.planes.length ? `<div class="scroll"><table><tr><th>機体</th><th>座席</th><th>機齢</th><th>契約</th><th>路線</th><th></th></tr>${S.planes.map((p: any) => {
+      const r = S.routes.find((x: any) => x.id === p.routeId), reg = registryOf(p.country);
+      return `<tr><td><b>${esc(p.id)}</b> ${esc(p.type)}<div class="muted">${reg ? esc(reg.name) : "—"}</div></td><td>${seatStr(p.seats)}</td><td>${fmt(p.age, 1)}年</td>
+        <td>${p.ownership === "own" ? `保有<div class="muted">時価${usd(p.value)}</div>` : `リース<div class="muted">${usd(p.lease)}/月</div>`}</td><td>${r ? `${r.o}-${r.d}` : "未割当"}</td>
+        <td>${r ? "" : `<button data-cfg="${esc(p.id)}">改修</button><button data-ret="${esc(p.id)}">${p.ownership === "own" ? `売却 +${usd(p.disposal)}` : `返却 ${usd(p.disposal)}`}</button>`}</td></tr>`;
+    }).join("")}</table></div>` : `<p class="muted">機材がありません。</p>`;
+    L.querySelectorAll<HTMLButtonElement>("button[data-ret]").forEach((b) => twoStep(b, "もう一度押すと確定", () => run(call("removePlane", { id: b.dataset.ret }), "手放しました")));
+    L.querySelectorAll<HTMLButtonElement>("button[data-cfg]").forEach((b) => (b.onclick = () => {
+      const p = S.planes.find((x: any) => x.id === b.dataset.cfg); if (!p) return;
+      acq.reconf = p.id; acq.type = p.type; acq.sections = p.cabin.sections.map((x: CabinSection) => ({ ...x })); renderPanel(true);
+    }));
   }
   if (tab === "finance") {
     const last = S.daily.slice(-7), sum = (k: string) => last.reduce((a: number, d: any) => a + d[k], 0), n = Math.max(1, last.length);
@@ -324,12 +410,12 @@ function drawChart(c: HTMLCanvasElement, v: number[]) {
 }
 function editRoute(id: string) {
   const r = S.routes.find((x: any) => x.id === id); if (!r) return;
-  $("#edit").innerHTML = `<div class="card"><b>${r.o}-${r.d}</b> <span class="muted">${fmt(r.km)}km・基準運賃Y ${usd(r.ref)}</span>
-    <div class="row"><label>運賃 Y</label><input id="ey" type="number" value="${Math.round(r.fares.Y)}"> <label style="min-width:0">J</label><input id="ej" type="number" value="${Math.round(r.fares.J)}"></div>
+  $("#edit").innerHTML = `<div class="card"><b>${r.o}-${r.d}</b> <span class="muted">${fmt(r.km)}km</span>
+    <div class="muted">基準 ${CLASSES.map((c) => `${c} ${usd(r.refs[c])}`).join("・")}</div>${fareInputs("ef", r.fares)}
     <div class="row"><label>1日の往復数</label><input id="ert" type="number" min="1" value="${r.roundTrips}"></div>
     <div class="row"><button class="primary" id="esave">保存</button><button id="edel">廃止</button></div></div>`;
   $("#esave").onclick = () => {
-    const patch: any = { fares: { Y: +$<HTMLInputElement>("#ey").value, J: +$<HTMLInputElement>("#ej").value } };
+    const patch: any = { fares: readFares("ef") };
     const rt = +$<HTMLInputElement>("#ert").value; if (rt !== r.roundTrips) patch.roundTrips = rt;
     run(call("updateRoute", { id, patch }), "保存しました");
   };
