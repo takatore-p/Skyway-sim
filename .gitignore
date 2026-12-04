@@ -15,3 +15,5 @@ node_modules/
 !research/data/pair_mult.json
 !research/data/layer1_coef.json
 !research/data/border_coef.json
+!research/data/t100d_2024.zip
+!research/data/t100i_market_2024.zip
