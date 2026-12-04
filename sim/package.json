@@ -5,12 +5,16 @@
   "scripts": {
     "test": "vitest run",
     "demo": "tsx src/cli.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p web",
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",
     "tsx": "^4.19.2",
     "typescript": "^5.6.3",
+    "vite": "^6.0.7",
     "vitest": "^2.1.8"
   }
 }

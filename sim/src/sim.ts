@@ -61,7 +61,7 @@ interface Flow { kind: "local" | "connect"; J: number; Y: number; fareJ: number;
 // ---- 会社の状態 ----
 export interface Plane { id: string; type: AircraftType; cabin: CabinConfig; seats: Seats; location: string; busyUntil: number }
 /** 路線: 機材1機が o→d→o を1日 roundTrips 回、firstDepMin(UTC分)から折り返し運航 */
-export interface Route { id: string; o: string; d: string; planeId: string; roundTrips: number; firstDepMin: number; fares: ClassDemand }
+export interface Route { id: string; o: string; d: string; planeId: string; roundTrips: number; firstDepMin: number; fares: ClassDemand; startDay?: number }
 export interface FlightRecord {
   day: number; routeId: string; from: string; to: string; planeId: string; depMin: number;
   pax: Seats; connectPax: number; seats: Seats; cargoKg: number; spilled: number; reputation: number; revenue: number; cost: FlightCost; offloadedByWeight: number;
@@ -80,6 +80,8 @@ export class Simulation {
   fixedCostLog: { day: number; lease: number; slots: number }[] = [];
   slots = new Map<string, number>();   // 空港ごとの保有枠数
   slotChangeLog: { min: number; iata: string; from: number; to: number; fee: number }[] = [];
+  private nextDay = 0;          // まだ始まっていない最初の日(路線はこの日から運航)
+  keepDays = Infinity;          // 運航記録を残す日数(ブラウザでは有限にしてメモリを抑える)
   private q = new EventQueue();
 
   constructor(startCash: number) {
@@ -122,9 +124,43 @@ export class Simulation {
       const need = this.slotUsage(x, r.id) + 2 * r.roundTrips, have = this.slots.get(x) ?? 0;
       if (need > have) throw new Error(`${x}: 発着枠不足 (必要${need} / 保有${have})`);
     }
+    for (const x of this.routes.values()) if (x.id !== r.id && x.planeId === r.planeId) throw new Error(`${r.planeId} は路線 ${x.id} に割当済み`);
     const ref = referenceFareFor(r.o, r.d);
-    const route: Route = { ...r, fares: { Y: r.fares?.Y ?? ref, J: r.fares?.J ?? ref * 3 } };
+    const route: Route = { ...r, fares: { Y: r.fares?.Y ?? ref, J: r.fares?.J ?? ref * 3 }, startDay: this.nextDay };
     this.routes.set(r.id, route);
+  }
+
+  /** 路線の変更(運賃・往復数・初便時刻)。検証に失敗したら元に戻す。運賃以外は翌日から反映 */
+  updateRoute(id: string, patch: Partial<Pick<Route, "roundTrips" | "firstDepMin">> & { fares?: Partial<ClassDemand> }) {
+    const old = this.routes.get(id); if (!old) throw new Error(`未知の路線 ${id}`);
+    if (patch.roundTrips === undefined && patch.firstDepMin === undefined) { old.fares = { ...old.fares, ...patch.fares }; return; }
+    this.routes.delete(id);
+    try { this.addRoute({ ...old, ...patch, fares: { ...old.fares, ...patch.fares } }); }
+    catch (e) { this.routes.set(id, old); throw e; }
+  }
+  /** 路線の廃止(当日の残りの便は運航される) */
+  removeRoute(id: string) { this.routes.delete(id); this.reputation.delete(id); }
+  /** 機材の返却(路線に割当中は不可)。リース料は翌日から止まる */
+  removePlane(id: string) {
+    for (const r of this.routes.values()) if (r.planeId === id) throw new Error(`${id} は路線 ${r.id} に割当中`);
+    this.planes.delete(id);
+  }
+
+  /** 地図表示用: 各機材の現在位置。飛行中なら区間と進捗(0-1) */
+  planePositions() {
+    const out: { id: string; at?: string; from?: string; to?: string; progress?: number }[] = [];
+    const busy = new Set<string>();
+    for (const r of this.routes.values()) {
+      const p = this.planes.get(r.planeId); if (!p) continue; busy.add(p.id);
+      if ((r.startDay ?? 0) * MIN_PER_DAY + r.firstDepMin > this.now) { out.push({ id: p.id, at: p.location }); continue; }
+      const km = this.km(r.o, r.d), block = blockHours(p.type, km) * 60, leg = block + p.type.minTurnMin;
+      const t = (((this.now - r.firstDepMin) % MIN_PER_DAY) + MIN_PER_DAY) % MIN_PER_DAY, k = Math.floor(t / leg);
+      if (k >= 2 * r.roundTrips) { out.push({ id: p.id, at: r.o }); continue; }
+      const from = k % 2 ? r.d : r.o, to = k % 2 ? r.o : r.d, x = t - k * leg;
+      out.push(x < block ? { id: p.id, from, to, progress: x / block } : { id: p.id, at: to });
+    }
+    for (const p of this.planes.values()) if (!busy.has(p.id)) out.push({ id: p.id, at: p.location });
+    return out;
   }
 
   /** 実時間 realMs 分だけ進める(ブラウザのフレームループ用) */
@@ -148,12 +184,18 @@ export class Simulation {
   }
 
   private startDay(day: number) {
-    const t0 = day * MIN_PER_DAY;
+    const t0 = day * MIN_PER_DAY; this.nextDay = day + 1;
     let lease = 0;
     for (const p of this.planes.values()) lease += p.type.leaseUsdPerMonth * 12 / 365;
     let slots = 0;
     for (const [iata, n] of this.slots) slots += n * slotPricing(airports.get(iata)!.pop).usdPerSlotDay;
     this.cash -= lease + slots; this.fixedCostLog.push({ day, lease, slots });
+    if (Number.isFinite(this.keepDays)) {
+      const cut = day - this.keepDays;
+      if (this.log.length && this.log[0].day < cut) this.log = this.log.filter((f) => f.day >= cut);
+      if (this.connectLog.length && this.connectLog[0].day < cut) this.connectLog = this.connectLog.filter((f) => f.day >= cut);
+      if (this.fixedCostLog.length > this.keepDays * 2) this.fixedCostLog = this.fixedCostLog.slice(-this.keepDays);
+    }
     const flows = this.networkDemand(day);
     for (const r of this.routes.values()) {
       const p = this.planes.get(r.planeId)!; const km = this.km(r.o, r.d);

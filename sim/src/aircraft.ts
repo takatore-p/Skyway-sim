@@ -73,3 +73,12 @@ const TAXI_CLIMB_H = 0.5;     // 地上走行・上昇降下による時間増�
 export const blockHours = (t: AircraftType, km: number) => (km * ROUTING_FACTOR) / t.cruiseKmh + TAXI_CLIMB_H;
 /** 必要燃料(予備10%込み) */
 export const tripFuelKg = (t: AircraftType, km: number) => t.burnKgPerBlockHour * blockHours(t, km) * 1.1;
+
+/** 標準的な座席構成。withJ なら客室の約15%をJ席(ピッチ機体規模に応じ38-60in)、残りをY席(31in)。非常口制限内に収める */
+export function defaultCabin(t: AircraftType, withJ: boolean): CabinConfig {
+  const wide = t.abreast.Y >= 7, jPitch = wide ? 60 : 38, yPitch = 31;
+  const jRows = withJ ? Math.max(1, Math.round((t.cabinLengthIn * (wide ? 0.2 : 0.1)) / jPitch)) : 0;
+  let yRows = Math.floor((t.cabinLengthIn - jRows * jPitch) / yPitch);
+  while (jRows * t.abreast.J + yRows * t.abreast.Y > t.exitLimit) yRows--;
+  return { sections: [...(jRows ? [{ cls: "J" as const, rows: jRows, pitchIn: jPitch }] : []), { cls: "Y" as const, rows: yRows, pitchIn: yPitch }] };
+}

@@ -55,3 +55,27 @@ describe("値下げ対策", () => {
     expect(marketFreq(A("HND"), A(c.iata))).toBeLessThan(Math.max(0.5, dem) + 1e-9);
   });
 });
+
+describe("UI用の操作", () => {
+  it("路線の変更・廃止、機材の重複割当の禁止、現在位置", () => {
+    const s = new Simulation(1e8);
+    s.addPlane("P", "A20N", narrow, "HND"); s.setSlots("HND", 10); s.setSlots("CTS", 10);
+    s.addRoute({ id: "R", o: "HND", d: "CTS", planeId: "P", roundTrips: 2, firstDepMin: 60 });
+    expect(() => s.addRoute({ id: "R2", o: "HND", d: "CTS", planeId: "P", roundTrips: 1, firstDepMin: 0 })).toThrow(/割当済み/);
+    expect(() => s.updateRoute("R", { roundTrips: 9 })).toThrow();
+    expect(s.routes.get("R")!.roundTrips).toBe(2);
+    s.updateRoute("R", { fares: { Y: 100 } }); expect(s.routes.get("R")!.fares.Y).toBe(100);
+    s.advanceTo(90);  // 初便(60分発)の飛行中
+    const pos = s.planePositions().find((p) => p.id === "P")!;
+    expect(pos.from).toBe("HND"); expect(pos.progress).toBeGreaterThan(0);
+    expect(() => s.removePlane("P")).toThrow(/割当中/);
+    s.removeRoute("R"); s.removePlane("P"); expect(s.planes.size).toBe(0);
+  });
+  it("記録は keepDays 日分に間引かれる", () => {
+    const s = new Simulation(1e8); s.keepDays = 3;
+    s.addPlane("P", "A20N", narrow, "HND"); s.setSlots("HND", 10); s.setSlots("CTS", 10);
+    s.addRoute({ id: "R", o: "HND", d: "CTS", planeId: "P", roundTrips: 2, firstDepMin: 0 });
+    s.advanceTo(10 * MIN_PER_DAY);
+    expect(Math.min(...s.log.map((f) => f.day))).toBeGreaterThanOrEqual(10 - 3);
+  });
+});
