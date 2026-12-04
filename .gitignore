@@ -2,3 +2,16 @@ research/data/*
 __pycache__/
 node_modules/
 !research/data/airport_hotels.csv
+!research/data/anac_pairs.csv
+!research/data/mlit_pairs.csv
+!research/data/eurostat_pairs.csv
+!research/data/db1b_od_apt.csv
+!research/data/db1b_od.csv
+!research/data/access_pop.csv
+!research/data/catchment.csv
+!research/data/airport_features.csv
+!research/data/airport_landmass.csv
+!research/data/domestic_coef.json
+!research/data/pair_mult.json
+!research/data/layer1_coef.json
+!research/data/border_coef.json
