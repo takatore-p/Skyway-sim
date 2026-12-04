@@ -1,7 +1,7 @@
 """研究データ → ゲーム用JSON (sim/data/world.json, sim/data/coef.json)
-地域化: 人口の大きい空港から順に、同一陸塊・同一国でRJkm以内のより大きい空港に従属させる"""
+地域化: 人口の大きい空港から順に、同一陸塊・同一国でRJkm以内のより大きい地域中心空港に従属させる(連鎖なし)"""
 import json, sys, numpy as np, pandas as pd
-D, OUT, RJ = sys.argv[1], sys.argv[2], 120
+D, OUT = sys.argv[1], sys.argv[2]; RJ = float(sys.argv[3]) if len(sys.argv) > 3 else 120
 c = pd.read_csv(f"{D}/catchment.csv", keep_default_na=False, na_values=[""]).drop_duplicates("iata").set_index("iata")
 c = c.join(pd.read_csv(f"{D}/airport_landmass.csv").drop_duplicates("iata").set_index("iata").landmass)
 c = c.join(pd.read_csv(f"{D}/airport_features.csv").drop_duplicates("iata").set_index("iata"))
@@ -13,8 +13,9 @@ def hav(la1, lo1, la2, lo2):
 o = c.sort_values("pop50", ascending=False); reg = {}
 for a, r in o.iterrows():
     d = hav(r.lat, r.lon, o.lat.values, o.lon.values)
-    m = (d <= RJ) & (o.pop50.values > r.pop50) & (o.landmass.values == r.landmass) & (o.country.values == r.country)
-    cand = o.index[m]; reg[a] = reg[cand[0]] if len(cand) else a
+    head = np.array([reg.get(x) == x for x in o.index])  # 連鎖を防ぐ: 地域の中心空港にだけ従属できる(中心から RJ km 以内)
+    m = head & (d <= RJ) & (o.pop50.values > r.pop50) & (o.landmass.values == r.landmass) & (o.country.values == r.country)
+    cand = o.index[m]; reg[a] = cand[0] if len(cand) else a
 c["region"] = pd.Series(reg)
 g = c.groupby("region")
 R = pd.DataFrame(dict(pop=g.pop50.sum(), gdp=g.gdp50.sum(), hotels=g.hotels.max())).join(c[["lat", "lon", "country", "landmass", "tt1m", "ring", "name"]])
@@ -57,4 +58,6 @@ print(f"地域 {len(regions)} / 空港 {len(airports)} / ホテル実測の地�
 import os as _os
 dc = json.load(open(f"{D}/domestic_coef.json")) if _os.path.exists(f"{D}/domestic_coef.json") else dict(country={})
 json.dump(dc, open(f"{OUT}/domestic.json", "w"), ensure_ascii=False, indent=1)
-print("国内係数", len(dc["country"]))
+pmj = json.load(open(f"{D}/pair_mult.json")) if _os.path.exists(f"{D}/pair_mult.json") else dict(pairs={})
+json.dump(pmj, open(f"{OUT}/pair_mult.json", "w"), ensure_ascii=False, separators=(",", ":"))
+print("国内係数", len(dc["country"]), "ペア補正", len(pmj["pairs"]))

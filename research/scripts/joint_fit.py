@@ -86,3 +86,14 @@ json.dump(coef, open(f"{D}/layer1_coef.json", "w"), indent=1)
 json.dump({"note": "国内線の国別補正(米国=1)。Eurostat国内・ANAC国内の区間実績の国固定効果を米国の区間/O&D比(k_US)で割り、ペア数で1へ縮小", "country": fac},
           open(f"{D}/domestic_coef.json", "w"), ensure_ascii=False, indent=1)
 df["pred"] = pred; df.to_csv(f"{D}/joint_pred.csv", index=False)
+# 実績のある地域ペアの補正倍率: 目標 = 米国はO&D実績, 他国は区間実績/k_US。ゲームの予測 = モデル(国FEの代わりに国内係数)。
+# 少量ペアは 倍率^(y/(y+S)) で1へ縮小、0.1-10に制限
+S = 20; fe = dict(zip(cs, bf[nb:])); pm = {}
+for r, m_ in zip(df.itertuples(), mu):
+    if r.y < 10: continue
+    game = m_ * (fac.get(r.c, 1.0) if r.c != "US" else 1.0)
+    target = r.y if r.c == "US" else r.y / kUS
+    v = float(np.clip((target / game) ** (r.y / (r.y + S)), 0.1, 10)); pm[f"{r.a}-{r.b}"] = round(v, 3)
+json.dump({"note": "実績のある国内地域ペアの補正倍率(米国DB1B, 国交省, Eurostat, ANAC)。区間実績は k_US で割ってO&D相当に換算", "kUS": round(float(kUS), 3), "pairs": pm},
+          open(f"{D}/pair_mult.json", "w"), separators=(",", ":"))
+print("補正ペア", len(pm), "倍率の中央値", np.median(list(pm.values())))

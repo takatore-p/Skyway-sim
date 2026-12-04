@@ -1,5 +1,6 @@
 import overrides from "../data/overrides.json" with { type: "json" };
 import domesticJson from "../data/domestic.json" with { type: "json" };
+import pairMultJson from "../data/pair_mult.json" with { type: "json" };
 import realRoutesJson from "../data/real_routes.json" with { type: "json" };
 import { Airport, Region, airports, airportsByRegion, coef, greatCircleKm, pairKey, railHours, regions } from "./world";
 
@@ -50,7 +51,8 @@ export function latentRegionDemand(a: Region, b: Region): number {
     + L1.ringSum * (a.ringLog + b.ringLog)
     + L1.islandSmall * water * (smallIsland(a) + smallIsland(b));
   const mult = (r: Region) => (overrides.regionDemandMultiplier as Record<string, { mult: number }>)[r.id]?.mult ?? 1;
-  return Math.exp(eta) * mult(a) * mult(b) * borderFactor(a, b, km) * domesticFactor(a, b);
+  return Math.exp(eta) * mult(a) * mult(b) * borderFactor(a, b, km) * domesticFactor(a, b)
+    * ((pairMultJson.pairs as Record<string, number>)[pairKey(a.id, b.id)] ?? 1);  // 実績のある国内ペアは実績に合わせる
 }
 
 /** 国内線の国別補正(米国=1)。Eurostat・ANACの国内実績で推定 */
