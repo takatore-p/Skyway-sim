@@ -1,4 +1,4 @@
-import { AircraftType, blockHours, tripFuelKg } from "./aircraft";
+import { AircraftType, blockHours, mxAgeFactor, tripFuelKg } from "./aircraft";
 
 /** 単価(概算・調整前提)。USD */
 export const PRICES = {
@@ -14,12 +14,13 @@ export const PRICES = {
 export interface FlightCost { fuel: number; crew: number; maintenance: number; landing: number; navigation: number; paxCharges: number }
 export const totalCost = (c: FlightCost) => Object.values(c).reduce((s, x) => s + x, 0);
 
-export function flightCost(t: AircraftType, km: number, pax: number): FlightCost {
+/** age: 機齢(年)。整備費は機齢とともに増える */
+export function flightCost(t: AircraftType, km: number, pax: number, age = 0): FlightCost {
   const bh = blockHours(t, km);
   return {
     fuel: tripFuelKg(t, km) / 1.1 * PRICES.fuelUsdPerKg,  // 予備燃料は消費しない
     crew: t.crewUsdPerBlockHour * bh,
-    maintenance: t.mxUsdPerBlockHour * bh + t.mxUsdPerCycle,
+    maintenance: (t.mxUsdPerBlockHour * bh + t.mxUsdPerCycle) * mxAgeFactor(age),
     landing: PRICES.landingUsdPerTonneMtow * t.mtowKg / 1000,
     navigation: PRICES.navUsdPer100km * (km / 100) * Math.sqrt(t.mtowKg / 50000),
     paxCharges: PRICES.paxChargeUsd * pax,

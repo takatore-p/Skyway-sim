@@ -1,84 +1,166 @@
-// 機材カタログ。数値は公開仕様(MTOW/OEW/燃料容量/非常口制限)と、燃費・整備・乗員・リース料の概算値。
-// 燃費・コスト類は公式値が無いため推定であり、後で調整する前提。
+// 機材カタログと客室(座席構成)。寸法・重量は公開仕様の概数、燃費・整備・乗員費・価格は推定(調整前提)。
+// price は新造機相当の市場価格(定価ではなく実勢の概算, USD)。生産終了機は中古のみ。
+
 export interface AircraftType {
   code: string;
   name: string;
-  years: [number, number | null]; // 生産期間
-  exitLimit: number;              // 非常口による最大座席数
-  cabinLengthIn: number;          // 座席に使える客室長(インチ)
-  abreast: { Y: number; J: number };
-  mtowKg: number;
-  oewKg: number;
-  maxFuelKg: number;
+  years: [number, number | null];  // 生産期間(null = 生産中)
+  exitLimit: number;               // 非常口による最大座席数
+  cabinLengthIn: number;           // 座席に使える客室長(ギャレー・化粧室を除く, インチ)
+  cabinWidthIn: number;            // 客室の床面幅(インチ)。A380は主客室の値で2階を長さに含めて近似
+  mtowKg: number; oewKg: number; maxFuelKg: number;
   cruiseKmh: number;
-  burnKgPerBlockHour: number;     // 推定
-  bellyCargoKg: number;           // 手荷物を除く貨物室の実用搭載量(推定)
-  crewUsdPerBlockHour: number;    // 推定
-  mxUsdPerBlockHour: number;      // 推定
-  mxUsdPerCycle: number;          // 推定
-  leaseUsdPerMonth: number;       // 推定
+  burnKgPerBlockHour: number;
+  bellyCargoKg: number;
+  crewUsdPerBlockHour: number;
+  mxUsdPerBlockHour: number; mxUsdPerCycle: number;
+  priceUsd: number;
   minTurnMin: number;
 }
 
-export const AIRCRAFT: Record<string, AircraftType> = {
-  A20N: { code: "A20N", name: "Airbus A320neo", years: [2016, null], exitLimit: 194, cabinLengthIn: 900, abreast: { Y: 6, J: 4 },
-    mtowKg: 79000, oewKg: 44300, maxFuelKg: 19000, cruiseKmh: 830, burnKgPerBlockHour: 2100, bellyCargoKg: 3500,
-    crewUsdPerBlockHour: 1400, mxUsdPerBlockHour: 700, mxUsdPerCycle: 1000, leaseUsdPerMonth: 380000, minTurnMin: 45 },
-  B738: { code: "B738", name: "Boeing 737-800", years: [1998, 2020], exitLimit: 189, cabinLengthIn: 900, abreast: { Y: 6, J: 4 },
-    mtowKg: 79016, oewKg: 41413, maxFuelKg: 20894, cruiseKmh: 840, burnKgPerBlockHour: 2500, bellyCargoKg: 3000,
-    crewUsdPerBlockHour: 1400, mxUsdPerBlockHour: 800, mxUsdPerCycle: 1100, leaseUsdPerMonth: 220000, minTurnMin: 45 },
-  MD82: { code: "MD82", name: "McDonnell Douglas MD-82", years: [1981, 1999], exitLimit: 172, cabinLengthIn: 930, abreast: { Y: 5, J: 4 },
-    mtowKg: 67812, oewKg: 35369, maxFuelKg: 17765, cruiseKmh: 810, burnKgPerBlockHour: 3000, bellyCargoKg: 2500,
-    crewUsdPerBlockHour: 1300, mxUsdPerBlockHour: 1100, mxUsdPerCycle: 1300, leaseUsdPerMonth: 50000, minTurnMin: 45 },
-  E175: { code: "E175", name: "Embraer E175", years: [2005, null], exitLimit: 88, cabinLengthIn: 682, abreast: { Y: 4, J: 3 },
-    mtowKg: 38790, oewKg: 21890, maxFuelKg: 9335, cruiseKmh: 830, burnKgPerBlockHour: 1600, bellyCargoKg: 1200,
-    crewUsdPerBlockHour: 900, mxUsdPerBlockHour: 450, mxUsdPerCycle: 600, leaseUsdPerMonth: 170000, minTurnMin: 35 },
-  DH8D: { code: "DH8D", name: "De Havilland Dash 8-400", years: [2000, null], exitLimit: 90, cabinLengthIn: 620, abreast: { Y: 4, J: 3 },
-    mtowKg: 30481, oewKg: 17819, maxFuelKg: 5318, cruiseKmh: 600, burnKgPerBlockHour: 900, bellyCargoKg: 1000,
-    crewUsdPerBlockHour: 850, mxUsdPerBlockHour: 400, mxUsdPerCycle: 500, leaseUsdPerMonth: 110000, minTurnMin: 30 },
-  B789: { code: "B789", name: "Boeing 787-9", years: [2014, null], exitLimit: 420, cabinLengthIn: 1650, abreast: { Y: 9, J: 4 },
-    mtowKg: 254011, oewKg: 128850, maxFuelKg: 101456, cruiseKmh: 903, burnKgPerBlockHour: 5600, bellyCargoKg: 20000,
-    crewUsdPerBlockHour: 3000, mxUsdPerBlockHour: 1400, mxUsdPerCycle: 2000, leaseUsdPerMonth: 1150000, minTurnMin: 90 },
-  A359: { code: "A359", name: "Airbus A350-900", years: [2014, null], exitLimit: 440, cabinLengthIn: 1750, abreast: { Y: 9, J: 4 },
-    mtowKg: 283000, oewKg: 142400, maxFuelKg: 113300, cruiseKmh: 903, burnKgPerBlockHour: 5800, bellyCargoKg: 20000,
-    crewUsdPerBlockHour: 3100, mxUsdPerBlockHour: 1500, mxUsdPerCycle: 2000, leaseUsdPerMonth: 1100000, minTurnMin: 90 },
-  B77W: { code: "B77W", name: "Boeing 777-300ER", years: [2004, null], exitLimit: 550, cabinLengthIn: 2100, abreast: { Y: 10, J: 4 },
-    mtowKg: 351534, oewKg: 167829, maxFuelKg: 145538, cruiseKmh: 905, burnKgPerBlockHour: 7500, bellyCargoKg: 25000,
-    crewUsdPerBlockHour: 3600, mxUsdPerBlockHour: 2000, mxUsdPerCycle: 2500, leaseUsdPerMonth: 600000, minTurnMin: 100 },
-  B744: { code: "B744", name: "Boeing 747-400", years: [1989, 2009], exitLimit: 660, cabinLengthIn: 2500, abreast: { Y: 10, J: 4 },
-    mtowKg: 396890, oewKg: 178756, maxFuelKg: 173000, cruiseKmh: 910, burnKgPerBlockHour: 10500, bellyCargoKg: 22000,
-    crewUsdPerBlockHour: 4000, mxUsdPerBlockHour: 2800, mxUsdPerCycle: 3000, leaseUsdPerMonth: 200000, minTurnMin: 110 },
-};
+const T = (code: string, name: string, years: [number, number | null], exitLimit: number, cabinLengthIn: number, cabinWidthIn: number,
+  mtowKg: number, oewKg: number, maxFuelKg: number, cruiseKmh: number, burn: number, cargo: number, crew: number, mxBh: number, mxCyc: number,
+  priceM: number, minTurnMin: number): AircraftType => ({ code, name, years, exitLimit, cabinLengthIn, cabinWidthIn, mtowKg, oewKg, maxFuelKg, cruiseKmh,
+  burnKgPerBlockHour: burn, bellyCargoKg: cargo, crewUsdPerBlockHour: crew, mxUsdPerBlockHour: mxBh, mxUsdPerCycle: mxCyc, priceUsd: priceM * 1e6, minTurnMin });
 
-export type CabinClass = "J" | "Y";
-export interface CabinSection { cls: CabinClass; rows: number; pitchIn: number; abreast?: number }
+export const AIRCRAFT: Record<string, AircraftType> = Object.fromEntries([
+  //  code    name                         生産期間        非常口 長さ  幅   MTOW    OEW     燃料    巡航 燃費  貨物  乗員  整備/h 整備/回 価格M 折返
+  T("AT76", "ATR 72-600",                 [2011, null],   78,  600, 100,  23000,  13500,   5000, 510,  650,  800,  750,  350,  400,  27, 25),
+  T("DH8D", "De Havilland Dash 8-400",    [2000, 2022],   90,  620,  99,  30481,  17819,   5318, 600,  900, 1000,  850,  400,  500,  32, 30),
+  T("CRJ9", "Bombardier CRJ900",          [2001, 2020],   90,  640, 101,  38330,  21845,   8823, 830, 1500, 1000,  900,  450,  600,  25, 35),
+  T("E175", "Embraer E175",               [2005, null],   88,  682, 108,  38790,  21890,   9335, 830, 1600, 1200,  900,  450,  600,  32, 35),
+  T("E290", "Embraer E190-E2",            [2018, null],  114,  760, 108,  56400,  33000,  13000, 830, 1700, 1600, 1000,  500,  700,  38, 35),
+  T("BCS3", "Airbus A220-300",            [2016, null],  160,  840, 129,  70900,  37100,  17300, 830, 1750, 2500, 1200,  600,  800,  45, 40),
+  T("MD82", "McDonnell Douglas MD-82",    [1981, 1999],  172,  930, 123,  67812,  35369,  17765, 810, 3000, 2500, 1300, 1100, 1300,  20, 45),
+  T("B712", "Boeing 717-200",             [1999, 2006],  134,  780, 123,  54900,  31000,  11000, 810, 2100, 1800, 1200,  900, 1000,  22, 40),
+  T("B737", "Boeing 737-700",             [1997, 2019],  149,  760, 139,  70080,  38150,  20900, 840, 2300, 2500, 1300,  750, 1000,  40, 45),
+  T("B738", "Boeing 737-800",             [1998, 2020],  189,  900, 139,  79016,  41413,  20894, 840, 2500, 3000, 1400,  800, 1100,  48, 45),
+  T("B38M", "Boeing 737 MAX 8",           [2017, null],  210,  900, 139,  82190,  45070,  20730, 840, 2050, 3200, 1400,  700, 1000,  55, 45),
+  T("A319", "Airbus A319ceo",             [1996, 2020],  160,  750, 145,  75500,  40800,  18700, 830, 2300, 2500, 1300,  750, 1000,  38, 45),
+  T("A320", "Airbus A320ceo",             [1988, 2020],  180,  900, 145,  78000,  42600,  18700, 830, 2450, 3000, 1400,  800, 1100,  45, 45),
+  T("A20N", "Airbus A320neo",             [2016, null],  194,  900, 145,  79000,  44300,  19000, 830, 2100, 3500, 1400,  700, 1000,  55, 45),
+  T("A21N", "Airbus A321neo",             [2017, null],  244, 1130, 145,  97000,  50300,  26000, 830, 2500, 4000, 1500,  800, 1100,  65, 50),
+  T("B752", "Boeing 757-200",             [1982, 2004],  239, 1140, 139, 115680,  58440,  33800, 850, 3300, 4500, 1600, 1200, 1300,  55, 55),
+  T("B763", "Boeing 767-300ER",           [1988, 2014],  375, 1340, 186, 186880,  90010,  73400, 850, 4800,12000, 2600, 1500, 1800,  90, 75),
+  T("A333", "Airbus A330-300",            [1993, 2022],  440, 1600, 208, 242000, 124500, 109000, 870, 5700,18000, 2900, 1600, 1900, 100, 85),
+  T("A339", "Airbus A330-900",            [2018, null],  460, 1600, 208, 251000, 135000, 111000, 870, 5200,18000, 2900, 1500, 1900, 115, 85),
+  T("A343", "Airbus A340-300",            [1993, 2008],  440, 1600, 208, 276500, 129800, 113000, 870, 6600,18000, 3000, 2000, 2200, 100, 90),
+  T("MD11", "McDonnell Douglas MD-11",    [1990, 2000],  410, 1700, 224, 286000, 128800, 117000, 880, 7800,20000, 3300, 2400, 2600, 110, 95),
+  T("B788", "Boeing 787-8",               [2011, null],  381, 1450, 216, 227930, 119950, 101300, 903, 5000,16000, 2900, 1300, 1900, 110, 85),
+  T("B789", "Boeing 787-9",               [2014, null],  420, 1650, 216, 254011, 128850, 101456, 903, 5600,20000, 3000, 1400, 2000, 145, 90),
+  T("B78X", "Boeing 787-10",              [2018, null],  440, 1800, 216, 254011, 135500, 101300, 903, 6000,22000, 3100, 1500, 2000, 160, 90),
+  T("A359", "Airbus A350-900",            [2014, null],  440, 1750, 219, 283000, 142400, 113300, 903, 5800,20000, 3100, 1500, 2000, 150, 90),
+  T("A35K", "Airbus A350-1000",           [2018, null],  480, 2000, 219, 319000, 155000, 124000, 903, 6800,26000, 3400, 1700, 2200, 180, 95),
+  T("B772", "Boeing 777-200ER",           [1997, 2013],  440, 1850, 231, 297550, 138100, 137000, 900, 7000,20000, 3300, 1900, 2300, 150, 95),
+  T("B77W", "Boeing 777-300ER",           [2004, 2024],  550, 2100, 231, 351534, 167829, 145538, 905, 7500,25000, 3600, 2000, 2500, 170, 100),
+  T("B744", "Boeing 747-400",             [1989, 2009],  660, 2500, 240, 396890, 178756, 173000, 910,10500,22000, 4000, 2800, 3000, 180, 110),
+  T("B748", "Boeing 747-8I",              [2012, 2017],  605, 2700, 240, 447700, 220100, 193000, 910, 9600,25000, 4200, 2700, 3000, 200, 110),
+  T("A388", "Airbus A380-800",            [2007, 2021],  853, 3900, 259, 575000, 277000, 254000, 903,12500,18000, 5000, 3500, 4000, 230, 120),
+].map((t) => [t.code, t]));
+
+export const CURRENT_YEAR = 2026;
+export const inProduction = (t: AircraftType) => t.years[1] === null || t.years[1] >= CURRENT_YEAR;
+/** 中古市場に出ている機体の機齢(年)。生産中の機種は8年落ち、生産終了機は最終生産年から6年経過相当(最大30年) */
+export const usedAge = (t: AircraftType) => inProduction(t) ? 8 : Math.min(30, CURRENT_YEAR - t.years[1]! + 6);
+/** 機齢 age 年の機体の価値(年7%の減価, 下限は新造の5%) */
+export const valueAtAge = (t: AircraftType, age: number) => t.priceUsd * Math.max(0.05, 0.93 ** age);
+/** 月額リース料(リースレートファクター: 新造0.85%/月、機齢1年ごとに+0.03%) */
+export const leaseMonthly = (t: AircraftType, age: number) => valueAtAge(t, age) * (0.0085 + 0.0003 * age);
+/** 機齢による整備費の増加率 */
+export const mxAgeFactor = (age: number) => 1 + 0.025 * age;
+
+// ---- 客室 ----
+export type CabinClass = "F" | "C" | "W" | "Y";
+export const CLASSES: CabinClass[] = ["F", "C", "W", "Y"];
+export const CLASS_NAME: Record<CabinClass, string> = { F: "ファースト", C: "ビジネス", W: "プレミアムエコノミー", Y: "エコノミー" };
+export type SeatType = "slim" | "standard" | "recliner" | "angled" | "flatbed" | "suite";
+/** 座席の種類ごとの物理条件(ピッチ・幅の範囲[in]、座席1つが横に占める付帯幅[in])、格(品質点)、1席の装備費[USD] */
+export const SEAT_TYPES: Record<SeatType, { name: string; pitch: [number, number]; width: [number, number]; extra: number; grade: number; costUsd: number }> = {
+  slim:     { name: "スリムライン",       pitch: [28, 31], width: [16, 18.5], extra: 2,  grade: 0, costUsd: 2500 },
+  standard: { name: "標準シート",         pitch: [29, 34], width: [16.5, 19], extra: 2,  grade: 1, costUsd: 3500 },
+  recliner: { name: "リクライナー",       pitch: [35, 42], width: [18, 22],   extra: 4,  grade: 2, costUsd: 15000 },
+  angled:   { name: "アングルドフラット", pitch: [55, 65], width: [19, 22],   extra: 8,  grade: 3, costUsd: 60000 },
+  flatbed:  { name: "フルフラット",       pitch: [60, 82], width: [20, 24],   extra: 10, grade: 4, costUsd: 250000 },
+  suite:    { name: "個室(スイート)",     pitch: [70, 95], width: [21, 32],   extra: 14, grade: 5, costUsd: 500000 },
+};
+export const AISLE_IN = 19;
+/** 1区画: クラス・座席の種類・横の並び("3-4-3"など)・座席幅・ピッチ・列数 */
+export interface CabinSection { cls: CabinClass; seat: SeatType; layout: string; widthIn: number; pitchIn: number; rows: number }
 export interface CabinConfig { sections: CabinSection[] }
 export type Seats = Record<CabinClass, number>;
+export const emptySeats = (): Seats => ({ F: 0, C: 0, W: 0, Y: 0 });
 
-/** 座席構成を検証して座席数を返す。客室長・非常口制限を超えると例外 */
-export function seatsOf(type: AircraftType, cfg: CabinConfig): Seats {
-  let len = 0; const seats: Seats = { J: 0, Y: 0 };
-  for (const s of cfg.sections) {
-    const ab = s.abreast ?? type.abreast[s.cls];
-    if (ab > type.abreast.Y) throw new Error(`${type.code}: ${s.cls}席の横${ab}列は胴体幅を超える`);
-    len += s.rows * s.pitchIn; seats[s.cls] += s.rows * ab;
+export const parseLayout = (s: string) => s.trim().split(/[-\s]+/).map(Number);
+const isWide = (t: AircraftType) => t.cabinWidthIn >= 170;
+
+/** 区画の検証。問題があればその理由(日本語)の配列、なければ空 */
+export function sectionProblems(t: AircraftType, s: CabinSection): string[] {
+  const p: string[] = [], st = SEAT_TYPES[s.seat], g = parseLayout(s.layout);
+  if (!st) return ["座席の種類が不明"];
+  if (!g.length || g.some((x) => !Number.isInteger(x) || x < 1 || x > 5)) p.push(`並び「${s.layout}」が不正(例: 3-3, 2-4-2)`);
+  else {
+    const aisles = g.length - 1;
+    if (aisles < 1) p.push("通路が必要(例: 2-2)");
+    if (aisles > (isWide(t) ? 2 : 1)) p.push(isWide(t) ? "通路は2本まで" : "単通路機なので通路は1本");
+    const used = g.reduce((a, x) => a + x, 0) * (s.widthIn + st.extra) + aisles * AISLE_IN;
+    if (used > t.cabinWidthIn) p.push(`横幅超過 ${Math.round(used)}in > 客室幅${t.cabinWidthIn}in`);
   }
-  if (len > type.cabinLengthIn) throw new Error(`${type.code}: 客室長超過 ${len}in > ${type.cabinLengthIn}in`);
-  if (seats.J + seats.Y > type.exitLimit) throw new Error(`${type.code}: 非常口制限超過 ${seats.J + seats.Y} > ${type.exitLimit}`);
+  if (s.widthIn < st.width[0] || s.widthIn > st.width[1]) p.push(`${st.name}の座席幅は${st.width[0]}-${st.width[1]}in`);
+  if (s.pitchIn < st.pitch[0] || s.pitchIn > st.pitch[1]) p.push(`${st.name}のピッチは${st.pitch[0]}-${st.pitch[1]}in`);
+  if (!Number.isInteger(s.rows) || s.rows < 1) p.push("列数は1以上");
+  return p;
+}
+export const sectionSeats = (s: CabinSection) => parseLayout(s.layout).reduce((a, x) => a + x, 0) * s.rows;
+export const cabinLengthUsed = (c: CabinConfig) => c.sections.reduce((a, s) => a + s.rows * s.pitchIn, 0);
+
+/** 座席構成を検証して座席数を返す。不正なら例外 */
+export function seatsOf(t: AircraftType, cfg: CabinConfig): Seats {
+  const seats = emptySeats();
+  if (!cfg.sections.length) throw new Error("座席がありません");
+  for (const s of cfg.sections) {
+    const p = sectionProblems(t, s); if (p.length) throw new Error(`${t.code} ${s.cls}席: ${p.join("、")}`);
+    seats[s.cls] += sectionSeats(s);
+  }
+  const len = cabinLengthUsed(cfg);
+  if (len > t.cabinLengthIn) throw new Error(`${t.code}: 客室長超過 ${len}in > ${t.cabinLengthIn}in`);
+  const total = CLASSES.reduce((a, c) => a + seats[c], 0);
+  if (total > t.exitLimit) throw new Error(`${t.code}: 非常口制限超過 ${total}席 > ${t.exitLimit}席`);
   return seats;
+}
+/** 客室の装備費(座席の種類ごとの単価 × 席数) */
+export const cabinCostUsd = (c: CabinConfig) => c.sections.reduce((a, s) => a + sectionSeats(s) * SEAT_TYPES[s.seat].costUsd, 0);
+
+/** クラスごとの座席の格: 席数加重の (種類の格, ピッチ, 幅)。その席が無ければ undefined */
+export function classProduct(c: CabinConfig, cls: CabinClass) {
+  const ss = c.sections.filter((s) => s.cls === cls); const n = ss.reduce((a, s) => a + sectionSeats(s), 0);
+  if (!n) return undefined;
+  const avg = (f: (s: CabinSection) => number) => ss.reduce((a, s) => a + f(s) * sectionSeats(s), 0) / n;
+  return { grade: avg((s) => SEAT_TYPES[s.seat].grade), pitch: avg((s) => s.pitchIn), width: avg((s) => s.widthIn) };
+}
+
+/** 標準的な座席構成。kind: "Y"=全席エコノミー, "CY"=2クラス, "FCWY"=4クラス(大型機) */
+export function defaultCabin(t: AircraftType, kind: "Y" | "CY" | "CWY" | "FCWY" = "Y"): CabinConfig {
+  const w = t.cabinWidthIn, wide = isWide(t);
+  const yLayout = w >= 255 ? "3-4-3" : w >= 228 ? "3-4-3" : w >= 214 ? "3-3-3" : w >= 200 ? "2-4-2" : w >= 180 ? "2-3-2" : w >= 132 ? "3-3" : w >= 115 ? "2-3" : "2-2";
+  const yWidth = yLayout === "3-4-3" && w < 240 ? 17 : yLayout === "3-3-3" && w < 218 ? 17.2 : 17.5;
+  const sec: CabinSection[] = [];
+  const add = (cls: CabinClass, seat: SeatType, layout: string, widthIn: number, pitchIn: number, rows: number) => rows > 0 && sec.push({ cls, seat, layout, widthIn, pitchIn, rows });
+  let len = t.cabinLengthIn;
+  if (kind === "FCWY" && wide) { add("F", "suite", "1-1-1", 24, 80, 2); len -= 160; }
+  if (kind !== "Y") {
+    if (wide) { const r = Math.round(t.cabinLengthIn * 0.18 / 75); add("C", "flatbed", "1-2-1", 21, 75, r); len -= r * 75; }
+    else { const r = Math.max(2, Math.round(t.cabinLengthIn * 0.1 / 38)); add("C", "recliner", w >= 132 ? "2-2" : "1-2", 20, 38, r); len -= r * 38; }
+  }
+  if ((kind === "CWY" || kind === "FCWY") && wide) { const r = Math.round(t.cabinLengthIn * 0.08 / 38); const wl = w >= 228 ? "2-4-2" : w >= 214 ? "2-3-2" : "2-2-2"; add("W", "recliner", wl, 18.5, 38, r); len -= r * 38; }
+  const perRow = parseLayout(yLayout).reduce((a, x) => a + x, 0);
+  let yRows = Math.floor(len / 31);
+  const others = sec.reduce((a, s) => a + sectionSeats(s), 0);
+  while (others + yRows * perRow > t.exitLimit) yRows--;
+  add("Y", "standard", yLayout, yWidth, 31, yRows);
+  return { sections: sec };
 }
 
 const ROUTING_FACTOR = 1.05;  // 大圏距離に対する実飛行距離
 const TAXI_CLIMB_H = 0.5;     // 地上走行・上昇降下による時間増し
 export const blockHours = (t: AircraftType, km: number) => (km * ROUTING_FACTOR) / t.cruiseKmh + TAXI_CLIMB_H;
-/** 必要燃料(予備10%込み) */
 export const tripFuelKg = (t: AircraftType, km: number) => t.burnKgPerBlockHour * blockHours(t, km) * 1.1;
-
-/** 標準的な座席構成。withJ なら客室の約15%をJ席(ピッチ機体規模に応じ38-60in)、残りをY席(31in)。非常口制限内に収める */
-export function defaultCabin(t: AircraftType, withJ: boolean): CabinConfig {
-  const wide = t.abreast.Y >= 7, jPitch = wide ? 60 : 38, yPitch = 31;
-  const jRows = withJ ? Math.max(1, Math.round((t.cabinLengthIn * (wide ? 0.2 : 0.1)) / jPitch)) : 0;
-  let yRows = Math.floor((t.cabinLengthIn - jRows * jPitch) / yPitch);
-  while (jRows * t.abreast.J + yRows * t.abreast.Y > t.exitLimit) yRows--;
-  return { sections: [...(jRows ? [{ cls: "J" as const, rows: jRows, pitchIn: jPitch }] : []), { cls: "Y" as const, rows: yRows, pitchIn: yPitch }] };
-}

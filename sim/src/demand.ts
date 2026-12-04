@@ -2,14 +2,15 @@ import overrides from "../data/overrides.json" with { type: "json" };
 import domesticJson from "../data/domestic.json" with { type: "json" };
 import pairMultJson from "../data/pair_mult.json" with { type: "json" };
 import realRoutesJson from "../data/real_routes.json" with { type: "json" };
+import { CabinClass, CabinConfig, CLASSES, classProduct } from "./aircraft";
 import { Airport, Region, airports, airportsByRegion, coef, greatCircleKm, pairKey, railHours, regions } from "./world";
 
 /** 研究で推定していない仮パラメータ。調整前提 */
 export const ASSUMED = {
   railT0: 3.19, railK: 1.28,  // 鉄道シェア = 1/(1+exp(k*(t-t0)))。東京-大阪の航空≈3割, 東京-福岡の航空≈9割に合わせた
-  premiumShare: 0.08,         // 基準運賃時の需要に占めるJ客の比率
-  premiumFareMult: 3.0,       // J基準運賃 = Y基準運賃 × この倍率
-  elasticity: { Y: -1.6, J: -0.7 },  // 1社あたりの自己価格弾力性(市場全体の値より大きい)
+  elasticity: { F: -0.5, C: -0.7, W: -1.2, Y: -1.6 },  // クラス別・1社あたりの自己価格弾力性(市場全体の値より大きい)
+  spillDown: 0.7,             // 上位クラスが無いとき、その客のうち下位クラスへ流れる比率
+  qualityPerGrade: 0.1,       // 期待より座席の格が1段高い/低いときの需要倍率の増減
   marketElasticity: -1.0,     // 市場全体の運賃水準が下がったときの市場拡大
   capturableShare: 0.4,       // 自社が取り得る上限比率(既存会社は描かない代わり)
   // 見えない市場全体との便数シェア(S字): 自社シェア = f^a / (f^a + F^a)。F = 市場需要 / 1便あたり平均旅客
@@ -135,21 +136,63 @@ export function playerShare(o: Airport, d: Airport, f: number): number {
 /** 運賃弾力性による需要倍率 */
 export const fareMultiplier = (fare: number, ref: number, e: number) => (Math.max(fare, 1) / ref) ** e;
 
-export interface ClassDemand { Y: number; J: number }
+export type ClassDemand = Record<CabinClass, number>;
+const k6 = (km: number) => Math.min(1, km / 6000);
+/** クラス別の需要比率(基準運賃時)。長距離ほど上位クラスの比率が高い。仮置き */
+export function classShare(km: number): ClassDemand {
+  const C = 0.04 + 0.06 * k6(km), W = 0.02 + 0.06 * k6(km), F = 0.003 + 0.015 * Math.min(1, km / 8000);
+  return { F, C, W, Y: 1 - F - C - W };
+}
+/** クラス別の基準運賃倍率(Y=1) */
+export function classFareMult(km: number): ClassDemand {
+  const C = 2.2 + 1.8 * k6(km);
+  return { F: 1.5 * C, C, W: 1.7, Y: 1 };
+}
+/** クラス別の基準運賃(USD, 片道) */
+export const referenceFares = (o: string, d: string): ClassDemand => {
+  const ref = referenceFareFor(o, d), a = airports.get(o)!, b = airports.get(d)!, m = classFareMult(greatCircleKm(a, b));
+  return { F: ref * m.F, C: ref * m.C, W: ref * m.W, Y: ref };
+};
+/** その距離で客が期待する座席の格(Y=標準, Wはリクライナー, Cは近距離リクライナー〜長距離フルフラット) */
+export function expectedGrade(cls: CabinClass, km: number) {
+  if (cls === "Y") return 1; if (cls === "W") return 2;
+  if (cls === "C") return km < 2000 ? 2 : km < 5000 ? 3 : 4;
+  return km < 3000 ? 3 : km < 6000 ? 4 : 5;
+}
+/** 座席の品質による需要倍率(クラスごと)。席の無いクラスは0 */
+export function cabinQuality(cabin: CabinConfig, km: number): ClassDemand {
+  const q = { F: 0, C: 0, W: 0, Y: 0 };
+  for (const c of CLASSES) {
+    const p = classProduct(cabin, c); if (!p) continue;
+    const t = 1 + ASSUMED.qualityPerGrade * (p.grade - expectedGrade(c, km)) + 0.02 * (p.width - 17.5) * (c === "Y" || c === "W" ? 1 : 0.5);
+    q[c] = Math.min(1.3, Math.max(0.6, t));
+  }
+  return q;
+}
+const NEXT_DOWN: Record<CabinClass, CabinClass[]> = { F: ["C", "W", "Y"], C: ["W", "Y"], W: ["Y"], Y: [] };
 /**
  * 空港ペアの片方向・1日あたりのクラス別需要。
  * effFreq: 自社の実効便数, marketFareRatio: 見えない市場の運賃水準(基準=1, 自社の値下げに追随して下がる)
+ * quality: クラス別の品質倍率(0=そのクラスは無い → 下位クラスへ一部流れる)。省略時は全クラス1
  */
-export function pairDemand(o: string, d: string, fares: ClassDemand, effFreq: number, marketFareRatio = 1): ClassDemand {
+export function pairDemand(o: string, d: string, fares: ClassDemand, effFreq: number, marketFareRatio = 1, quality?: ClassDemand): ClassDemand {
   const ao = airports.get(o), ad = airports.get(d);
   if (!ao || !ad) throw new Error(`未知の空港 ${o} ${d}`);
   const market = marketPairDemand(ao, ad) * marketFareRatio ** ASSUMED.marketElasticity;
   const base = market * playerShare(ao, ad, effFreq);
-  const ref = referenceFareFor(o, d) * marketFareRatio;
-  return {
-    Y: base * (1 - ASSUMED.premiumShare) * fareMultiplier(fares.Y, ref, ASSUMED.elasticity.Y),
-    J: base * ASSUMED.premiumShare * fareMultiplier(fares.J, ref * ASSUMED.premiumFareMult, ASSUMED.elasticity.J),
-  };
+  const share = classShare(greatCircleKm(ao, ad)), refs = referenceFares(o, d);
+  const q = quality ?? { F: 1, C: 1, W: 1, Y: 1 };
+  const raw = { F: 0, C: 0, W: 0, Y: 0 };
+  for (const c of CLASSES) {
+    raw[c] += base * share[c];
+    if (q[c] > 0) continue;
+    const to = NEXT_DOWN[c].find((x) => q[x] > 0);
+    if (to) raw[to] += raw[c] * ASSUMED.spillDown;
+    raw[c] = 0;
+  }
+  const out = { F: 0, C: 0, W: 0, Y: 0 };
+  for (const c of CLASSES) if (raw[c] > 0) out[c] = raw[c] * q[c] * fareMultiplier(fares[c], refs[c] * marketFareRatio, ASSUMED.elasticity[c]);
+  return out;
 }
 /** 互換用: 直行便の需要 */
 export const airportPairDemand = (o: string, d: string, fares: ClassDemand, freq: (o: string, d: string) => number, mfr = 1) =>

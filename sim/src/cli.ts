@@ -1,3 +1,4 @@
+import { AIRCRAFT, defaultCabin } from "./aircraft";
 // 画面なしデモ: 羽田拠点の会社を30日間運航して損益を出す
 import { regionAirDemandOneWay, latentRegionDemand, airShare, marketFreq, playerShare, unservedPairs } from "./demand";
 import { airports, regions } from "./world";
@@ -15,27 +16,28 @@ for (const [o, d, actual] of refs) {
 }
 
 const sim = new Simulation(50_000_000);
-const narrow = { sections: [{ cls: "J" as const, rows: 2, pitchIn: 38 }, { cls: "Y" as const, rows: 27, pitchIn: 30 }] };
-const wide = { sections: [{ cls: "J" as const, rows: 7, pitchIn: 60 }, { cls: "Y" as const, rows: 36, pitchIn: 32 }] };
+const sum = (x: Record<string, number>) => Object.values(x).reduce((a, b) => a + b, 0);
+const narrow = defaultCabin(AIRCRAFT.A20N, "CY");
+const wide = defaultCabin(AIRCRAFT.B789, "CWY");
 sim.addPlane("JA01", "A20N", narrow, "HND");
 sim.addPlane("JA02", "A20N", narrow, "HND");
 sim.addPlane("JA03", "B789", wide, "HND");
 sim.addPlane("JA05", "A20N", narrow, "HND");
-sim.addPlane("JA04", "DH8D", { sections: [{ cls: "Y", rows: 19, pitchIn: 31 }] }, "ITM");
+sim.addPlane("JA04", "DH8D", defaultCabin(AIRCRAFT.DH8D), "ITM");
 for (const [a, n] of [["HND", 40], ["CTS", 10], ["ITM", 20], ["OKA", 10], ["KOJ", 10], ["ICN", 10]] as const) sim.setSlots(a, n);
 sim.addRoute({ id: "R1", o: "HND", d: "CTS", planeId: "JA01", roundTrips: 4, firstDepMin: 0 });
 sim.addRoute({ id: "R2", o: "HND", d: "ITM", planeId: "JA02", roundTrips: 5, firstDepMin: 0 });
 sim.addRoute({ id: "R3", o: "HND", d: "OKA", planeId: "JA03", roundTrips: 2, firstDepMin: 0 });
 sim.addRoute({ id: "R5", o: "HND", d: "ICN", planeId: "JA05", roundTrips: 3, firstDepMin: 0 });
 sim.addRoute({ id: "R4", o: "ITM", d: "KOJ", planeId: "JA04", roundTrips: 3, firstDepMin: 0 });
-for (const p of sim.planes.values()) console.log(`${p.id} ${p.type.name}: J${p.seats.J} Y${p.seats.Y}`);
+for (const p of sim.planes.values()) console.log(`${p.id} ${p.type.name}: F${p.seats.F} C${p.seats.C} W${p.seats.W} Y${p.seats.Y}`);
 
 const t0 = Date.now();
 sim.advanceTo(30 * MIN_PER_DAY);
 console.log(`\n== 30日運航 (計算${Date.now() - t0}ms) ==`);
 for (const r of sim.routes.values()) {
   const f = sim.log.filter((x) => x.routeId === r.id);
-  const pax = f.reduce((s, x) => s + x.pax.J + x.pax.Y, 0), seats = f.reduce((s, x) => s + x.seats.J + x.seats.Y, 0);
+  const pax = f.reduce((s, x) => s + sum(x.pax), 0), seats = f.reduce((s, x) => s + sum(x.seats), 0);
   const rev = f.reduce((s, x) => s + x.revenue, 0), cost = f.reduce((s, x) => s + totalCost(x.cost), 0);
   const spill = f.reduce((s, x) => s + x.spilled, 0);
   const ao = airports.get(r.o)!, ad = airports.get(r.d)!;

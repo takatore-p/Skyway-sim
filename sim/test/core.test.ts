@@ -1,17 +1,43 @@
 import { describe, expect, it } from "vitest";
-import { AIRCRAFT, seatsOf } from "../src/aircraft";
-import { ASSUMED, airportPairDemand, marketFreq, playerShare, referenceFareFor } from "../src/demand";
+import { AIRCRAFT, CabinSection, defaultCabin, sectionProblems, seatsOf } from "../src/aircraft";
+import { regProblem, suggestReg } from "../src/registry";
+import { ASSUMED, airportPairDemand, pairDemand, referenceFares, marketFreq, playerShare, referenceFareFor } from "../src/demand";
 import { isSlotTier, payloadLimitKg, slotPricing, totalCost } from "../src/economics";
 import { MIN_PER_DAY, Simulation, reputationTarget } from "../src/sim";
 import { airports, greatCircleKm } from "../src/world";
 
-const narrow = { sections: [{ cls: "J" as const, rows: 2, pitchIn: 38 }, { cls: "Y" as const, rows: 27, pitchIn: 30 }] };
+const narrow = defaultCabin(AIRCRAFT.A20N, "CY");
 const km = (a: string, b: string) => greatCircleKm(airports.get(a)!, airports.get(b)!);
 
 describe("座席構成", () => {
-  it("ピッチと横列数から座席数を出す", () => expect(seatsOf(AIRCRAFT.A20N, narrow)).toEqual({ J: 8, Y: 162 }));
-  it("客室長を超えると拒否", () => expect(() => seatsOf(AIRCRAFT.A20N, { sections: [{ cls: "Y", rows: 32, pitchIn: 30 }] })).toThrow(/客室長/));
-  it("非常口制限を超えると拒否", () => expect(() => seatsOf(AIRCRAFT.A20N, { sections: [{ cls: "Y", rows: 33, pitchIn: 27 }] })).toThrow(/非常口/));
+  const Y = (o: Partial<CabinSection>): CabinSection => ({ cls: "Y", seat: "standard", layout: "3-3", widthIn: 17.5, pitchIn: 30, rows: 20, ...o });
+  it("並び・列数から座席数を出す", () => expect(seatsOf(AIRCRAFT.A20N, narrow)).toEqual({ F: 0, C: 8, W: 0, Y: 156 }));
+  it("客室長を超えると拒否", () => expect(() => seatsOf(AIRCRAFT.A20N, { sections: [Y({ rows: 31 })] })).toThrow(/客室長/));
+  it("非常口制限を超えると拒否", () => expect(() => seatsOf(AIRCRAFT.A20N, { sections: [Y({ seat: "slim", layout: "3-4", widthIn: 16, pitchIn: 28, rows: 32 })] })).toThrow(/非常口/));
+  it("横幅・通路数・座席の種類の範囲を検証", () => {
+    expect(sectionProblems(AIRCRAFT.A20N, Y({ layout: "3-3", widthIn: 19 }))).toEqual([]);
+    expect(sectionProblems(AIRCRAFT.A20N, Y({ layout: "3-4", widthIn: 18 })).join()).toMatch(/横幅超過/);
+    expect(sectionProblems(AIRCRAFT.A20N, Y({ layout: "2-2-2" })).join()).toMatch(/単通路/);
+    expect(sectionProblems(AIRCRAFT.A20N, Y({ layout: "4" })).join()).toMatch(/通路が必要/);
+    expect(sectionProblems(AIRCRAFT.A20N, Y({ pitchIn: 40 })).join()).toMatch(/ピッチ/);
+  });
+  it("全機種で標準構成が成立する", () => {
+    for (const t of Object.values(AIRCRAFT)) for (const k of ["Y", "CY", "CWY", "FCWY"] as const) expect(() => seatsOf(t, defaultCabin(t, k))).not.toThrow();
+  });
+});
+
+describe("登録記号", () => {
+  it("国ごとの書式", () => {
+    expect(regProblem("JP", "JA801A")).toBeNull();
+    expect(regProblem("JP", "JA-801A")).toMatch(/書式/);
+    expect(regProblem("US", "N123AB")).toBeNull();
+    expect(regProblem("GB", "G-EUPA")).toBeNull();
+    expect(regProblem("GB", "G-EUP")).toMatch(/書式/);
+  });
+  it("未使用の記号を提案", () => {
+    const a = suggestReg("JP", new Set()), b = suggestReg("JP", new Set([a]));
+    expect(regProblem("JP", a)).toBeNull(); expect(b).not.toBe(a); expect(regProblem("JP", b)).toBeNull();
+  });
 });
 
 describe("重量・航続距離", () => {
@@ -24,14 +50,21 @@ describe("重量・航続距離", () => {
 });
 
 describe("需要", () => {
-  const ref = referenceFareFor("HND", "CTS");
+  const ref = referenceFareFor("HND", "CTS"), rf = referenceFares("HND", "CTS");
   it("運賃を上げると需要が減る", () => {
     const f = () => 4;
-    expect(airportPairDemand("HND", "CTS", { Y: ref * 1.5, J: ref * 3 }, f).Y).toBeLessThan(airportPairDemand("HND", "CTS", { Y: ref, J: ref * 3 }, f).Y);
+    expect(airportPairDemand("HND", "CTS", { ...rf, Y: ref * 1.5 }, f).Y).toBeLessThan(airportPairDemand("HND", "CTS", rf, f).Y);
   });
   it("直行便を増やすとその空港ペアのシェアが上がる", () => {
-    const d = (n: number) => airportPairDemand("HND", "CTS", { Y: ref, J: ref * 3 }, (o, x) => (o + x === "HNDCTS" ? n : 0)).Y;
+    const d = (n: number) => airportPairDemand("HND", "CTS", rf, (o, x) => (o + x === "HNDCTS" ? n : 0)).Y;
     expect(d(10)).toBeGreaterThan(d(1));
+  });
+  it("上位クラスが無いと下位クラスへ一部流れ、良い座席ほど需要が増える", () => {
+    const all = pairDemand("HND", "JFK", referenceFares("HND", "JFK"), 1, 1, { F: 1, C: 1, W: 1, Y: 1 });
+    const noF = pairDemand("HND", "JFK", referenceFares("HND", "JFK"), 1, 1, { F: 0, C: 1, W: 1, Y: 1 });
+    expect(noF.F).toBe(0); expect(noF.C).toBeGreaterThan(all.C);
+    const better = pairDemand("HND", "JFK", referenceFares("HND", "JFK"), 1, 1, { F: 1, C: 1.2, W: 1, Y: 1 });
+    expect(better.C).toBeGreaterThan(all.C);
   });
 });
 

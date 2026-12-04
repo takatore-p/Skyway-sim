@@ -1,10 +1,11 @@
+import { AIRCRAFT, cabinCostUsd, defaultCabin } from "../src/aircraft";
 import { describe, expect, it } from "vitest";
 import { borderFactor, connectionFreq, hasRealRoute, marketFreq, unservedPairs } from "../src/demand";
 import { MIN_PER_DAY, Simulation, reputationTarget } from "../src/sim";
 import { referenceFareFor } from "../src/demand";
 import { airports, regions } from "../src/world";
 
-const narrow = { sections: [{ cls: "J" as const, rows: 2, pitchIn: 38 }, { cls: "Y" as const, rows: 27, pitchIn: 30 }] };
+const narrow = defaultCabin(AIRCRAFT.A20N, "CY");
 const A = (x: string) => airports.get(x)!;
 
 describe("国際線・実路線", () => {
@@ -96,5 +97,39 @@ describe("セーブ・ロード", () => {
     expect(b.cash).toBeCloseTo(a.cash, 2);
     expect(b.reputation.get("R1")).toBeCloseTo(a.reputation.get("R1")!, 9);
     expect(JSON.stringify(a.toSave()).length).toBeLessThan(200_000);
+  });
+});
+
+describe("機体の取得・売却", () => {
+  const base = { country: "JP", type: "A20N", cabin: narrow, base: "HND" } as const;
+  it("購入は機体価格+装備費、リースは装備費のみ。登録記号は書式と重複を検証", () => {
+    const s = new Simulation(5e8);
+    const own = s.acquire({ ...base, reg: "JA801A", ownership: "own" });
+    expect(s.cash).toBeCloseTo(5e8 - own.priceUsd - cabinCostUsd(narrow), 0);
+    const c = s.cash; const ls = s.acquire({ ...base, reg: "JA802A", ownership: "lease" });
+    expect(s.cash).toBeCloseTo(c - cabinCostUsd(narrow), 0); expect(ls.leaseUsdPerMonth).toBeGreaterThan(0);
+    expect(() => s.acquire({ ...base, reg: "JA801A", ownership: "lease" })).toThrow(/使用中/);
+    expect(() => s.acquire({ ...base, reg: "N123AB", ownership: "lease" })).toThrow(/書式/);
+    s.advanceTo(1); expect(s.fixedCostLog[0].lease).toBeCloseTo(ls.leaseUsdPerMonth / 30.4, 6);
+  });
+  it("生産終了機は中古のみ、売却は時価の95%、リース返却は3か月分の違約金", () => {
+    const s = new Simulation(5e8);
+    const old = s.acquire({ ...base, type: "MD82", cabin: defaultCabin(AIRCRAFT.MD82), reg: "JA8001", ownership: "own" });
+    expect(old.ageAtAcq).toBeGreaterThan(20);
+    const ls = s.acquire({ ...base, reg: "JA802A", ownership: "lease" });
+    let c = s.cash; s.removePlane("JA8001"); expect(s.cash - c).toBeCloseTo(old.priceUsd * 0.95, 0);
+    c = s.cash; s.removePlane("JA802A"); expect(c - s.cash).toBeCloseTo(ls.leaseUsdPerMonth * 3, 0);
+  });
+  it("座席改修は割当中は不可、装備費がかかる", () => {
+    const s = new Simulation(5e8); s.acquire({ ...base, reg: "JA801A", ownership: "lease" });
+    const cfg = defaultCabin(AIRCRAFT.A20N, "Y"), c = s.cash; s.reconfigure("JA801A", cfg);
+    expect(c - s.cash).toBeCloseTo(cabinCostUsd(cfg), 0); expect(s.planes.get("JA801A")!.seats.C).toBe(0);
+  });
+  it("v1 セーブを読み込める", () => {
+    const v1 = { v: 1, now: 100, cash: 1e7, nextDay: 1, planes: [{ id: "P1", type: "A20N", cabin: { sections: [{ cls: "J", rows: 2, pitchIn: 38 }, { cls: "Y", rows: 26, pitchIn: 30 }] }, location: "HND" }],
+      routes: [{ id: "R", o: "HND", d: "CTS", planeId: "P1", roundTrips: 2, firstDepMin: 0, fares: { Y: 100, J: 300 }, startDay: 0 }], slots: [["HND", 10], ["CTS", 10]], reputation: [], marketFare: [], daily: [] };
+    const s = Simulation.fromSave(v1);
+    expect(s.planes.get("P1")!.seats.C).toBe(8); expect(s.routes.get("R")!.fares.C).toBe(300);
+    s.advanceTo(3 * MIN_PER_DAY); expect(s.log.length).toBeGreaterThan(0);
   });
 });
