@@ -95,8 +95,8 @@ export function leaseMonthly(t: AircraftType, age: number) {
   const ref = LEASE_REF[t.code]; if (!ref) return leaseShape(t, age);
   return ref[1] * 1000 * leaseShape(t, age) / leaseShape(t, ref[0]);
 }
-/** 機齢による整備費の増加率 */
-export const mxAgeFactor = (age: number) => 1 + 0.025 * age;
+/** 機齢による整備費の倍率。12年目までは年2%ずつ、それ以降は経年機の点検・部品交換で加速(20年≈1.6倍, 25年≈2.0倍, 30年≈2.6倍) */
+export const mxAgeFactor = (age: number) => 1 + 0.02 * age + 0.003 * Math.max(0, age - 12) ** 2;
 
 // ---- 客室 ----
 export type CabinClass = "F" | "C" | "W" | "Y";
